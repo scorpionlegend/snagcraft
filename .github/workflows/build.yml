@@ -21,7 +21,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxcb1-dev libx11-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libdbus-1-dev libasound2-dev libudev-dev libsecret-1-dev pkg-config
+          sudo apt-get install -y libxcb1-dev libx11-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libdbus-1-dev libasound2-dev libudev-dev libsecret-1-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev pkg-config
       - name: Build
         run: cargo build --release --manifest-path app/Cargo.toml
       - name: Stage binary

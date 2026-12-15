@@ -22,6 +22,9 @@ pub enum MacAction {
     Capture,
     About,
     Settings,
+    ThemeDark,
+    ThemeLight,
+    ThemeSystem,
 }
 
 pub struct MacMenu {
@@ -72,6 +75,10 @@ pub fn install() -> MacMenu {
     let _ = view.append(&item("zoom_out", "Zoom Out", cmd(Code::Minus)));
     let _ = view.append(&item("zoom_100", "Actual Size", cmd(Code::Digit1)));
     let _ = view.append(&item("fit", "Fit to Window", cmd(Code::Digit0)));
+    let _ = view.append(&PredefinedMenuItem::separator());
+    let _ = view.append(&item("theme_dark", "Dark Mode", None));
+    let _ = view.append(&item("theme_light", "Light Mode", None));
+    let _ = view.append(&item("theme_system", "Follow System Appearance", None));
 
     let capture = Submenu::new("Capture", true);
     let _ = capture.append(&item(
@@ -127,6 +134,9 @@ fn action_for(id: &str) -> Option<MacAction> {
         "capture" => MacAction::Capture,
         "about" | "help_about" => MacAction::About,
         "settings" => MacAction::Settings,
+        "theme_dark" => MacAction::ThemeDark,
+        "theme_light" => MacAction::ThemeLight,
+        "theme_system" => MacAction::ThemeSystem,
         _ => return None,
     })
 }

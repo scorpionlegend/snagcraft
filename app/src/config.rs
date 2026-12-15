@@ -62,9 +62,16 @@ pub struct Config {
     pub styles: Vec<StyleConfig>,
     #[serde(default)]
     pub ai: AiConfig,
-    /// Canvas theme: "dark" (default), "light", or "checker".
+    /// UI theme: "dark" | "light" | "system".
+    #[serde(default = "default_theme_mode")]
+    pub theme_mode: String,
+    /// Canvas background: "dark" (default), "light", or "checker".
     #[serde(default = "default_theme")]
     pub canvas_theme: String,
+}
+
+fn default_theme_mode() -> String {
+    "dark".into()
 }
 
 fn default_theme() -> String {
@@ -82,6 +89,7 @@ impl Default for Config {
             capture_hotkey: default_capture_hotkey(),
             styles: Vec::new(),
             ai: AiConfig::default(),
+            theme_mode: default_theme_mode(),
             canvas_theme: default_theme(),
         }
     }

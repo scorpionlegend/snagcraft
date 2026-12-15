@@ -20,8 +20,6 @@ pub fn start() -> Result<Recorder, String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let (_tx, rx) = mpsc::channel();
-        let _ = rx;
         Err("Step recording is currently Windows-only.".into())
     }
 }
