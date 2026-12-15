@@ -1,0 +1,563 @@
+﻿use egui::{Pos2, Rect, Vec2};
+use image::{imageops::FilterType, RgbaImage};
+
+use crate::annotation::Annotation;
+
+struct Snapshot {
+    base: RgbaImage,
+    annotations: Vec<Annotation>,
+}
+
+/// The captured image plus its annotations and undo history.
+pub struct Document {
+    pub base: RgbaImage,
+    pub annotations: Vec<Annotation>,
+    pub selected: Option<usize>,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    dirty: bool,
+    edited: bool,
+}
+
+impl Document {
+    pub fn empty() -> Self {
+        Self::new(RgbaImage::new(1, 1))
+    }
+
+    pub fn new(base: RgbaImage) -> Self {
+        Self {
+            base,
+            annotations: Vec::new(),
+            selected: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            dirty: true,
+            edited: false,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.base.width() <= 1 && self.base.height() <= 1 && self.annotations.is_empty()
+    }
+
+    pub fn size(&self) -> Vec2 {
+        Vec2::new(self.base.width() as f32, self.base.height() as f32)
+    }
+
+    pub fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+
+    /// Whether the document has unsaved edits.
+    pub fn edited(&self) -> bool {
+        self.edited
+    }
+
+    pub fn mark_edited(&mut self) {
+        self.edited = true;
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.edited = false;
+    }
+
+    pub fn push_undo(&mut self) {
+        self.undo.push(Snapshot {
+            base: self.base.clone(),
+            annotations: self.annotations.clone(),
+        });
+        if self.undo.len() > 40 {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.dirty = true;
+        self.edited = true;
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if let Some(s) = self.undo.pop() {
+            self.redo.push(Snapshot {
+                base: std::mem::replace(&mut self.base, s.base),
+                annotations: std::mem::replace(&mut self.annotations, s.annotations),
+            });
+            self.selected = None;
+            self.dirty = true;
+            self.edited = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn redo(&mut self) -> bool {
+        if let Some(s) = self.redo.pop() {
+            self.undo.push(Snapshot {
+                base: std::mem::replace(&mut self.base, s.base),
+                annotations: std::mem::replace(&mut self.annotations, s.annotations),
+            });
+            self.selected = None;
+            self.dirty = true;
+            self.edited = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn hit(&self, p: Pos2, tol: f32) -> Option<usize> {
+        (0..self.annotations.len())
+            .rev()
+            .find(|&i| self.annotations[i].hit(p, tol))
+    }
+
+    pub fn remove_selected(&mut self) -> bool {
+        if let Some(i) = self.selected.take()
+            && i < self.annotations.len()
+        {
+            self.push_undo();
+            self.annotations.remove(i);
+            return true;
+        }
+        false
+    }
+
+    pub fn raise_selected(&mut self) {
+        if let Some(i) = self.selected
+            && i + 1 < self.annotations.len()
+        {
+            self.push_undo();
+            let a = self.annotations.remove(i);
+            self.annotations.push(a);
+            self.selected = Some(self.annotations.len() - 1);
+        }
+    }
+
+    pub fn lower_selected(&mut self) {
+        if let Some(i) = self.selected
+            && i > 0
+        {
+            self.push_undo();
+            let a = self.annotations.remove(i);
+            self.annotations.insert(i - 1, a);
+            self.selected = Some(i - 1);
+        }
+    }
+
+    /// Mark the base image as changed (texture refresh + thumbnail update).
+    pub fn touch(&mut self) {
+        self.dirty = true;
+        self.edited = true;
+    }
+
+    /// Move a rectangular area of the base image by `offset` (image px).
+    /// The vacated area is filled with the average colour of its border.
+    /// Destructive on the base image, but undoable.
+    pub fn move_region(&mut self, rect: Rect, offset: Vec2) {
+        let (x, y, w, h) = self.clamp_rect(rect);
+        if w < 2 || h < 2 || offset.length() < 1.0 {
+            return;
+        }
+        self.push_undo();
+        let patch = image::imageops::crop_imm(&self.base, x, y, w, h).to_image();
+
+        // Border-average fill colour sampled just outside the source rect.
+        let mut sum = [0u64; 3];
+        let mut count = 0u64;
+        let sample = |img: &RgbaImage, px: i32, py: i32, sum: &mut [u64; 3], count: &mut u64| {
+            if px >= 0 && py >= 0 && px < img.width() as i32 && py < img.height() as i32 {
+                let p = img.get_pixel(px as u32, py as u32).0;
+                sum[0] += p[0] as u64;
+                sum[1] += p[1] as u64;
+                sum[2] += p[2] as u64;
+                *count += 1;
+            }
+        };
+        for dx in 0..w as i32 {
+            sample(&self.base, x as i32 + dx, y as i32 - 1, &mut sum, &mut count);
+            sample(&self.base, x as i32 + dx, y as i32 + h as i32, &mut sum, &mut count);
+        }
+        for dy in 0..h as i32 {
+            sample(&self.base, x as i32 - 1, y as i32 + dy, &mut sum, &mut count);
+            sample(&self.base, x as i32 + w as i32, y as i32 + dy, &mut sum, &mut count);
+        }
+        let fill = if count > 0 {
+            image::Rgba([
+                (sum[0] / count) as u8,
+                (sum[1] / count) as u8,
+                (sum[2] / count) as u8,
+                255,
+            ])
+        } else {
+            image::Rgba([255, 255, 255, 255])
+        };
+        for py in y..y + h {
+            for px in x..x + w {
+                self.base.put_pixel(px, py, fill);
+            }
+        }
+
+        let max_w = self.base.width() as i32;
+        let max_h = self.base.height() as i32;
+        let dx = (x as i32 + offset.x.round() as i32).clamp(0, (max_w - w as i32).max(0));
+        let dy = (y as i32 + offset.y.round() as i32).clamp(0, (max_h - h as i32).max(0));
+        image::imageops::replace(&mut self.base, &patch, dx as i64, dy as i64);
+        self.dirty = true;
+    }
+
+    /// Crop the base image to `rect` (image coordinates) and shift annotations along.
+    pub fn crop(&mut self, rect: Rect) {
+        let (x, y, w, h) = self.clamp_rect(rect);
+        if w < 2 || h < 2 {
+            return;
+        }
+        self.push_undo();
+        self.base = image::imageops::crop_imm(&self.base, x, y, w, h).to_image();
+        let d = Vec2::new(-(x as f32), -(y as f32));
+        for a in &mut self.annotations {
+            a.translate(d);
+        }
+        self.selected = None;
+        self.dirty = true;
+    }
+
+    /// Blur (or pixelate) a region of the base image. Destructive, undoable.
+    pub fn blur_region(&mut self, rect: Rect, strength: f32, pixelate: bool) {
+        let (x, y, w, h) = self.clamp_rect(rect);
+        if w < 2 || h < 2 {
+            return;
+        }
+        self.push_undo();
+        let sub = image::imageops::crop_imm(&self.base, x, y, w, h).to_image();
+        let done = if pixelate {
+            let block = ((strength / 2.0).round() as u32).max(2);
+            let bw = (w / block).max(1);
+            let bh = (h / block).max(1);
+            let small = image::imageops::resize(&sub, bw, bh, FilterType::Nearest);
+            image::imageops::resize(&small, w, h, FilterType::Nearest)
+        } else {
+            image::imageops::blur(&sub, strength / 2.0)
+        };
+        image::imageops::replace(&mut self.base, &done, x as i64, y as i64);
+        self.dirty = true;
+    }
+
+    pub fn clamp_rect(&self, rect: Rect) -> (u32, u32, u32, u32) {
+        let max_w = self.base.width();
+        let max_h = self.base.height();
+        let x0 = rect.min.x.floor().clamp(0.0, max_w as f32) as u32;
+        let y0 = rect.min.y.floor().clamp(0.0, max_h as f32) as u32;
+        let x1 = rect.max.x.ceil().clamp(0.0, max_w as f32) as u32;
+        let y1 = rect.max.y.ceil().clamp(0.0, max_h as f32) as u32;
+        (x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+    }
+
+    /// Base image with all annotations burned in, ready to save or copy.
+    pub fn flatten(&self) -> RgbaImage {
+        crate::flatten::render(&self.base, &self.annotations)
+    }
+
+    /// Resize the canvas (base image resampled, annotations scaled along).
+    pub fn resize_canvas(&mut self, new_w: u32, new_h: u32) {
+        let (ow, oh) = (self.base.width(), self.base.height());
+        if new_w == 0 || new_h == 0 || (new_w == ow && new_h == oh) {
+            return;
+        }
+        self.push_undo();
+        let fx = new_w as f32 / ow.max(1) as f32;
+        let fy = new_h as f32 / oh.max(1) as f32;
+        self.base = image::imageops::resize(
+            &self.base,
+            new_w,
+            new_h,
+            image::imageops::FilterType::Lanczos3,
+        );
+        let s = (fx + fy) / 2.0;
+        for a in &mut self.annotations {
+            a.remap(|p| Pos2::new(p.x * fx, p.y * fy), s);
+        }
+        self.selected = None;
+        self.dirty = true;
+    }
+
+    /// Rotate the page 90Â° clockwise (or counter-clockwise).
+    pub fn rotate_quarter(&mut self, clockwise: bool) {
+        let (ow, oh) = (self.base.width(), self.base.height());
+        self.push_undo();
+        self.base = if clockwise {
+            image::imageops::rotate90(&self.base)
+        } else {
+            image::imageops::rotate270(&self.base)
+        };
+        let (w, h) = (ow as f32, oh as f32);
+        if clockwise {
+            for a in &mut self.annotations {
+                a.remap(|p| Pos2::new(h - p.y, p.x), 1.0);
+            }
+        } else {
+            for a in &mut self.annotations {
+                a.remap(|p| Pos2::new(p.y, w - p.x), 1.0);
+            }
+        }
+        self.selected = None;
+        self.dirty = true;
+    }
+
+    /// Rotate the page 180Â°.
+    pub fn rotate_half(&mut self) {
+        self.push_undo();
+        self.base = image::imageops::rotate180(&self.base);
+        let (w, h) = (self.base.width() as f32, self.base.height() as f32);
+        for a in &mut self.annotations {
+            a.remap(|p| Pos2::new(w - p.x, h - p.y), 1.0);
+        }
+        self.selected = None;
+        self.dirty = true;
+    }
+
+    /// Remove a full-width (horizontal) or full-height (vertical) band and
+    /// join the pieces. `torn` gives the seam a jagged transparent edge.
+    pub fn cut_out_band(&mut self, band: Rect, horizontal: bool, torn: bool) {
+        let (iw, ih) = (self.base.width(), self.base.height());
+        if horizontal {
+            let y0 = band.min.y.round().clamp(0.0, ih as f32) as u32;
+            let y1 = band.max.y.round().clamp(y0 as f32, ih as f32) as u32;
+            let band_h = y1.saturating_sub(y0);
+            if band_h == 0 || y1 >= ih {
+                return;
+            }
+            self.push_undo();
+            let mut out = RgbaImage::new(iw, ih - band_h);
+            let top_part = image::imageops::crop_imm(&self.base, 0, 0, iw, y0).to_image();
+            let bottom_part = image::imageops::crop_imm(&self.base, 0, y1, iw, ih - y1).to_image();
+            image::imageops::replace(&mut out, &top_part, 0, 0);
+            image::imageops::replace(&mut out, &bottom_part, 0, y0 as i64);
+            if torn {
+                torn_seam(&mut out, (iw, y0), true);
+            }
+            self.base = out;
+            let (top, hh) = (y0 as f32, band_h as f32);
+            for a in &mut self.annotations {
+                a.remap(
+                    |p| {
+                        if p.y < top {
+                            p
+                        } else if p.y >= top + hh {
+                            Pos2::new(p.x, p.y - hh)
+                        } else {
+                            Pos2::new(p.x, top)
+                        }
+                    },
+                    1.0,
+                );
+            }
+        } else {
+            let x0 = band.min.x.round().clamp(0.0, iw as f32) as u32;
+            let x1 = band.max.x.round().clamp(x0 as f32, iw as f32) as u32;
+            let band_w = x1.saturating_sub(x0);
+            if band_w == 0 || x1 >= iw {
+                return;
+            }
+            self.push_undo();
+            let mut out = RgbaImage::new(iw - band_w, ih);
+            let left_part = image::imageops::crop_imm(&self.base, 0, 0, x0, ih).to_image();
+            let right_part = image::imageops::crop_imm(&self.base, x1, 0, iw - x1, ih).to_image();
+            image::imageops::replace(&mut out, &left_part, 0, 0);
+            image::imageops::replace(&mut out, &right_part, x0 as i64, 0);
+            if torn {
+                torn_seam(&mut out, (x0, ih), false);
+            }
+            self.base = out;
+            let (left, ww) = (x0 as f32, band_w as f32);
+            for a in &mut self.annotations {
+                a.remap(
+                    |p| {
+                        if p.x < left {
+                            p
+                        } else if p.x >= left + ww {
+                            Pos2::new(p.x - ww, p.y)
+                        } else {
+                            Pos2::new(left, p.y)
+                        }
+                    },
+                    1.0,
+                );
+            }
+        }
+        self.selected = None;
+        self.dirty = true;
+    }
+
+    /// Add a border frame of `thickness` px around the page.
+    pub fn add_border(&mut self, thickness: u32, color: image::Rgba<u8>) {
+        let t = thickness.max(1);
+        self.push_undo();
+        let (w, h) = (self.base.width(), self.base.height());
+        let mut out = RgbaImage::from_pixel(w + 2 * t, h + 2 * t, color);
+        image::imageops::replace(&mut out, &self.base, t as i64, t as i64);
+        self.base = out;
+        for a in &mut self.annotations {
+            a.translate(Vec2::new(t as f32, t as f32));
+        }
+        self.dirty = true;
+    }
+
+    /// Make the border-connected background transparent (tolerance-based
+    /// flood fill from the edges - a magic-wand style remover).
+    pub fn remove_background(&mut self, tolerance: f32) {
+        self.push_undo();
+        let (w, h) = (self.base.width() as usize, self.base.height() as usize);
+        if w == 0 || h == 0 {
+            return;
+        }
+        let tol2 = (tolerance.max(0.0).powi(2)) * 3.0;
+        let dist2 = |a: &image::Rgba<u8>, b: &image::Rgba<u8>| -> f32 {
+            let dr = a.0[0] as f32 - b.0[0] as f32;
+            let dg = a.0[1] as f32 - b.0[1] as f32;
+            let db = a.0[2] as f32 - b.0[2] as f32;
+            dr * dr + dg * dg + db * db
+        };
+        let corner = *self.base.get_pixel(0, 0);
+        let mut bg = vec![false; w * h];
+        let mut queue: Vec<(usize, usize)> = Vec::new();
+        for x in 0..w {
+            queue.push((x, 0));
+            queue.push((x, h - 1));
+        }
+        for y in 0..h {
+            queue.push((0, y));
+            queue.push((w - 1, y));
+        }
+        let mut head = 0;
+        while head < queue.len() {
+            let (x, y) = queue[head];
+            head += 1;
+            let idx = y * w + x;
+            if bg[idx] {
+                continue;
+            }
+            let px = *self.base.get_pixel(x as u32, y as u32);
+            if dist2(&px, &corner) > tol2 && !(x == 0 && y == 0) {
+                // Gradient chaining: accept if close to an accepted neighbour.
+                let mut chained = false;
+                for (nx, ny) in neigh(x, y, w, h) {
+                    if bg[ny * w + nx] {
+                        let nb = *self.base.get_pixel(nx as u32, ny as u32);
+                        if dist2(&px, &nb) <= tol2 / 4.0 {
+                            chained = true;
+                            break;
+                        }
+                    }
+                }
+                if !chained {
+                    continue;
+                }
+            }
+            bg[idx] = true;
+            for (nx, ny) in neigh(x, y, w, h) {
+                if !bg[ny * w + nx] {
+                    queue.push((nx, ny));
+                }
+            }
+        }
+        for y in 0..h {
+            for x in 0..w {
+                if bg[y * w + x] {
+                    self.base.get_pixel_mut(x as u32, y as u32).0[3] = 0;
+                }
+            }
+        }
+        self.dirty = true;
+    }
+}
+
+fn neigh(x: usize, y: usize, w: usize, h: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::with_capacity(4);
+    if x > 0 { out.push((x - 1, y)); }
+    if x + 1 < w { out.push((x + 1, y)); }
+    if y > 0 { out.push((x, y - 1)); }
+    if y + 1 < h { out.push((x, y + 1)); }
+    out
+}
+
+/// Jagged transparent seam where a band was cut out.
+fn torn_seam(img: &mut RgbaImage, at: (u32, u32), horizontal: bool) {
+    let hash = |n: u32| ((n.wrapping_mul(2654435761)) >> 24) % 7;
+    if horizontal {
+        let (w, seam_y) = at;
+        for x in 0..w {
+            let depth = hash(x);
+            for d in 0..depth {
+                if seam_y > d {
+                    img.get_pixel_mut(x, seam_y - 1 - d).0[3] = 0;
+                }
+            }
+        }
+    } else {
+        let (seam_x, h) = at;
+        for y in 0..h {
+            let depth = hash(y + 1000);
+            for d in 0..depth {
+                if seam_x > d {
+                    img.get_pixel_mut(seam_x - 1 - d, y).0[3] = 0;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edited_flag_tracks_changes_and_saving() {
+        let mut doc = Document::new(RgbaImage::new(10, 10));
+        assert!(!doc.edited());
+        doc.push_undo();
+        assert!(doc.edited());
+        doc.mark_saved();
+        assert!(!doc.edited());
+        let _ = doc.undo();
+        assert!(doc.edited());
+    }
+
+    #[test]
+    fn rotate_and_cut_and_border_geometry() {
+        let mut doc = Document::new(RgbaImage::new(20, 10));
+        doc.rotate_quarter(true);
+        assert_eq!((doc.base.width(), doc.base.height()), (10, 20));
+        doc.rotate_half();
+        assert_eq!((doc.base.width(), doc.base.height()), (10, 20));
+
+        let mut doc = Document::new(RgbaImage::new(20, 30));
+        doc.cut_out_band(Rect::from_min_size(Pos2::new(0.0, 10.0), Vec2::new(20.0, 5.0)), true, true);
+        assert_eq!(doc.base.height(), 25);
+
+        let mut doc = Document::new(RgbaImage::new(20, 30));
+        doc.add_border(3, image::Rgba([255, 0, 0, 255]));
+        assert_eq!((doc.base.width(), doc.base.height()), (26, 36));
+        assert_eq!(doc.base.get_pixel(0, 0).0, [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn background_remover_clears_edges_only() {
+        let mut img = RgbaImage::from_pixel(20, 20, image::Rgba([255, 255, 255, 255]));
+        for y in 5..15 {
+            for x in 5..15 {
+                img.put_pixel(x, y, image::Rgba([200, 30, 30, 255]));
+            }
+        }
+        let mut doc = Document::new(img);
+        doc.remove_background(40.0);
+        assert_eq!(doc.base.get_pixel(0, 0).0[3], 0);
+        assert_eq!(doc.base.get_pixel(10, 10).0[3], 255);
+    }
+}

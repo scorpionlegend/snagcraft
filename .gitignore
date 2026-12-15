@@ -1,0 +1,22 @@
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Rust build artifacts
+target/
+app/target/
+**/*.pdb
+
+# Local app data / generated captures
+app/shots/
+inbox/
+
+# Craft Anything workspace records (not part of the app)
+investigation.cany/
+capture/
+reference/
+craft.json
+feed.json
+transcript.json
+usage.json
+build-activity.log

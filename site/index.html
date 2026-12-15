@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SnagCraft — screenshot &amp; annotation editor</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:#151619; color:#e6e7e9; }
+  header { background:#1b1d20; padding:64px 24px 40px; text-align:center; }
+  h1 { font-size:44px; margin:0 0 8px; }
+  h1 .accent { color:#f27b1b; }
+  p.tag { color:#9a9ea4; font-size:18px; margin:0 auto 28px; max-width:640px; }
+  .btn { display:inline-block; background:#f27b1b; color:#111; font-weight:700; text-decoration:none;
+         padding:14px 28px; border-radius:8px; margin:4px; }
+  .btn.secondary { background:#2e3135; color:#e6e7e9; }
+  main { max-width:960px; margin:0 auto; padding:32px 24px 64px; }
+  img.shot { width:100%; border-radius:10px; border:1px solid #33363a; margin:8px 0 32px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; }
+  .card { background:#202225; border:1px solid #33363a; border-radius:10px; padding:18px; }
+  .card h3 { margin:0 0 8px; font-size:17px; }
+  .card p { margin:0; color:#9a9ea4; font-size:14px; line-height:1.5; }
+  footer { text-align:center; color:#9a9ea4; padding:32px 24px 48px; font-size:13px; }
+  a { color:#8ab4ff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Snag<span class="accent">Craft</span></h1>
+  <p class="tag">A Snagit-style screenshot &amp; annotation editor for Windows, macOS and Linux.
+  Capture, annotate, record, redact, OCR, publish — all from one fast Rust app.</p>
+  <div>
+    <a class="btn" href="https://github.com/scorpionlegend/snagcraft/releases/latest">Download for your platform</a>
+    <a class="btn secondary" href="https://github.com/scorpionlegend/snagcraft">View source</a>
+  </div>
+</header>
+<main>
+  <img class="shot" src="screenshot.png" alt="SnagCraft editor"
+       onerror="this.style.display='none'">
+  <div class="grid">
+    <div class="card"><h3>Capture</h3><p>Region, full screen, window, scrolling, multiple areas,
+      exact sizes &amp; presets, time delay, interval/time-lapse — plus a virtual printer that
+      imports anything you print.</p></div>
+    <div class="card"><h3>Annotate</h3><p>Arrows, callouts, step markers, stamps, spotlight,
+      magnify lenses, pen, text, blur/pixelate, move-area and quick styles.</p></div>
+    <div class="card"><h3>Smart tools</h3><p>OCR grab-text, smart redact (emails, phones, cards,
+      URLs, IPs), simplify/posterize, step recorder, capture info and step-guide composer.</p></div>
+    <div class="card"><h3>Record</h3><p>Screen recordings to GIF or MP4 with cursor highlight,
+      click ripples, webcam picture-in-picture, microphone audio, trimming/combining and
+      save-frame-as-page.</p></div>
+    <div class="card"><h3>Library &amp; .snagx</h3><p>Persistent library with tags, search and
+      sorting; opens real Snagit .snagx captures and saves its own editable projects.</p></div>
+    <div class="card"><h3>Share anywhere</h3><p>Local share links over HTTP, publish a link via
+      GitHub, email drafts, send copies to OneDrive/Dropbox/Drive folders, and export to
+      PNG, JPG, BMP, WebP, GIF, TIFF, PDF, MP4 or SNAGX.</p></div>
+  </div>
+</main>
+<footer>
+  SnagCraft is an independent project built with Rust + egui. Not affiliated with TechSmith.
+  Optional local AI: captions via whisper.cpp and chapter polish via a local Ollama model.
+</footer>
+</body>
+</html>
