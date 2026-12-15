@@ -23,8 +23,8 @@
                            Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
             <RemoveFile Id="CleanExe" Directory="INSTALLFOLDER" Name="*" On="uninstall" />
             <RemoveFile Id="CleanProgramsDir" Directory="ProgramsDir" Name="*" On="uninstall" />
-            <RemoveFolder Id="CleanInstallFolder" Directory="ProgramsDir" Name="SnagCraft" On="uninstall" />
-            <RemoveFolder Id="CleanProgramsFolder" Directory="LocalAppDataFolder" Name="Programs" On="uninstall" />
+            <RemoveFolder Id="CleanInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+            <RemoveFolder Id="CleanProgramsFolder" Directory="ProgramsDir" On="uninstall" />
           </Component>
         </Directory>
         </Directory>
