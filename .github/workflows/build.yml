@@ -17,19 +17,54 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Linux dependencies (X11/Wayland capture)
+      - name: Linux dependencies (X11/Wayland capture + packaging)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxcb1-dev libx11-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libgbm-dev libdrm-dev libdbus-1-dev libasound2-dev libudev-dev libsecret-1-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev pkg-config
+          sudo apt-get install -y libxcb1-dev libx11-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libgbm-dev libdrm-dev libdbus-1-dev libasound2-dev libudev-dev libsecret-1-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev pkg-config rpm flatpak flatpak-builder
       - name: Build
         run: cargo build --release --manifest-path app/Cargo.toml
-      - name: Stage binary
+      - name: Determine version
+        id: ver
         shell: bash
         run: |
-          mkdir -p dist
-          if [ "$RUNNER_OS" = "Windows" ]; then EXE=snagcraft.exe; else EXE=snagcraft; fi
-          cp "app/target/release/$EXE" "dist/snagcraft-$RUNNER_OS-$EXE"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then V="${GITHUB_REF_NAME#v}";
+          else V=$(grep -m1 '^version' app/Cargo.toml | sed 's/.*"\(.*\)".*/\1/'); fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Packaging version: $V"
+      - name: Package (Windows .exe setup + .msi)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install innosetup wixtoolset -y --no-progress
+          $ver = "${{ steps.ver.outputs.version }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item app\target\release\snagcraft.exe "dist\snagcraft-$ver-Windows-snagcraft.exe"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$ver" packaging\windows\snagcraft.iss
+          $wxsPath = "$PWD\packaging\windows\product.wxs"
+          $wxs = (Get-Content $wxsPath -Raw) -replace '__VERSION__', $ver
+          [IO.File]::WriteAllText($wxsPath, $wxs, (New-Object Text.UTF8Encoding $false))
+          Push-Location packaging\windows
+          candle -nologo -out ..\..\dist\product.wixobj product.wxs
+          light -nologo -out "..\..\dist\snagcraft-$ver.msi" ..\..\dist\product.wixobj
+          Pop-Location
+          Get-ChildItem dist | Select-Object Name, Length
+      - name: Package (macOS .dmg)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          bash packaging/macos/make-dmg.sh "$VER"
+          cp "app/target/release/snagcraft" "dist/snagcraft-macOS-snagcraft"
+          ls -lh dist
+      - name: Package (Linux .deb/.rpm/.flatpak)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          bash packaging/linux/build-packages.sh "$VER"
+          cp "app/target/release/snagcraft" "dist/snagcraft-Linux-snagcraft"
+          ls -lh dist
       - uses: actions/upload-artifact@v4
         with:
           name: snagcraft-${{ runner.os }}

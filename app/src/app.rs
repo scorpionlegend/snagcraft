@@ -5331,10 +5331,13 @@ impl eframe::App for SnagApp {
             if do_check {
                 match crate::github::latest_release_tag(crate::github::DEFAULT_REPO) {
                     Ok(tag) => {
+                        let dl = crate::github::latest_downloads(crate::github::DEFAULT_REPO)
+                            .map(|n| format!(" ({n} downloads)"))
+                            .unwrap_or_default();
                         self.status = if crate::github::update_available(&tag) {
-                            format!("Update available: {tag} â€” download it from GitHub Releases.")
+                            format!("Update available: {tag}{dl} â€” download it from GitHub Releases.")
                         } else {
-                            format!("You're up to date (version {}).", env!("CARGO_PKG_VERSION"))
+                            format!("You're up to date (version {}){dl}.", env!("CARGO_PKG_VERSION"))
                         };
                     }
                     Err(e) => self.status = format!("Update check failed: {e}"),

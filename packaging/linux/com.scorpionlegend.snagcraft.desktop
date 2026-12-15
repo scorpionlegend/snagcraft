@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SnagCraft
+GenericName=Screenshot Editor
+Comment=Capture, annotate, record and share anything on your screen
+Exec=snagcraft %F
+Icon=com.scorpionlegend.snagcraft
+Terminal=false
+Categories=Graphics;Utility;
+MimeType=image/png;image/jpeg;application/pdf;
+Keywords=screenshot;capture;annotate;record;snagit;

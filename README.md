@@ -2,6 +2,7 @@
 
 ![Build](https://github.com/scorpionlegend/snagcraft/actions/workflows/build.yml/badge.svg)
 ![Latest release](https://img.shields.io/github/v/release/scorpionlegend/snagcraft)
+![Downloads](https://img.shields.io/github/downloads/scorpionlegend/snagcraft/total)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-blue)
 
 **Capture, annotate, record, and share anything on your screen — in one fast, free, open-source app.**

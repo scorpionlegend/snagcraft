@@ -22,6 +22,19 @@ pub fn latest_release_tag(repo: &str) -> Result<String, String> {
         .ok_or_else(|| "no releases found for that repository (yet)".to_string())
 }
 
+/// Total downloads of the latest release's assets.
+pub fn latest_downloads(repo: &str) -> Option<u64> {
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let mut resp = ureq::get(&url).header("User-Agent", "SnagCraft").call().ok()?;
+    let v: serde_json::Value = resp.body_mut().read_json().ok()?;
+    let assets = v.get("assets")?.as_array()?;
+    let total: u64 = assets
+        .iter()
+        .filter_map(|a| a.get("download_count").and_then(|n| n.as_u64()))
+        .sum();
+    Some(total)
+}
+
 /// Compare a release tag like "v0.2.0" with this build's version.
 pub fn update_available(latest_tag: &str) -> bool {
     let latest = latest_tag.trim_start_matches('v');

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="SnagCraft" Language="1033" Version="__VERSION__"
+           Manufacturer="SnagCraft" UpgradeCode="77F61172-2F8A-43F5-A18D-6D2EB632A4FF">
+    <Package InstallerVersion="200" Compressed="yes" InstallScope="perUser" Platform="x64" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of SnagCraft is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Feature Id="Main" Title="SnagCraft" Level="1">
+      <ComponentRef Id="MainExe" />
+      <ComponentRef Id="Shortcuts" />
+    </Feature>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLFOLDER" Name="Programs\SnagCraft">
+          <Component Id="MainExe" Guid="4589ABAC-1495-4F9F-A0E0-9BFD2C387D31">
+            <File Id="AppExe" Name="snagcraft.exe"
+                  Source="..\..\app\target\release\snagcraft.exe"
+                  DiskId="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ProgramMenuDir" Name="SnagCraft">
+          <Component Id="Shortcuts" Guid="68E4149B-6125-4449-ACB0-4D705CFC25E8">
+            <Shortcut Id="StartMenuShortcut" Name="SnagCraft"
+                      Target="[INSTALLFOLDER]snagcraft.exe"
+                      WorkingDirectory="INSTALLFOLDER" />
+            <RemoveFolder Id="CleanupStartMenu" Directory="ProgramMenuDir" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\SnagCraft" Name="Installed"
+                           Type="string" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+  </Product>
+</Wix>

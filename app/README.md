@@ -2,6 +2,7 @@
 
 ![Build](https://github.com/scorpionlegend/snagcraft/actions/workflows/build.yml/badge.svg)
 ![Latest release](https://img.shields.io/github/v/release/scorpionlegend/snagcraft)
+![Downloads](https://img.shields.io/github/downloads/scorpionlegend/snagcraft/total)
 
 > The included GitHub Actions workflows build Windows,
 > macOS and Linux binaries, publish them to Releases on every `v*` tag, and

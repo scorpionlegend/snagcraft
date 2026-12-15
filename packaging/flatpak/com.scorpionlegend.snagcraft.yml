@@ -1,0 +1,31 @@
+app-id: com.scorpionlegend.snagcraft
+runtime: org.gnome.Platform
+runtime-version: '46'
+sdk: org.gnome.Sdk
+command: snagcraft
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --share=network
+  - --filesystem=xdg-pictures:create
+  - --filesystem=xdg-download:create
+  - --talk-name=org.freedesktop.portal.Desktop
+
+modules:
+  - name: snagcraft
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 snagcraft /app/bin/snagcraft
+      - install -Dm644 com.scorpionlegend.snagcraft.desktop /app/share/applications/com.scorpionlegend.snagcraft.desktop
+      - install -Dm644 com.scorpionlegend.snagcraft.png /app/share/icons/hicolor/512x512/apps/com.scorpionlegend.snagcraft.png
+    sources:
+      - type: file
+        path: ../../app/target/release/snagcraft
+        dest-filename: snagcraft
+      - type: file
+        path: ../linux/com.scorpionlegend.snagcraft.desktop
+      - type: file
+        path: ../icons/snagcraft.png
+        dest-filename: com.scorpionlegend.snagcraft.png
