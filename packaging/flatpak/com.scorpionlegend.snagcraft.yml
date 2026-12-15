@@ -27,5 +27,5 @@ modules:
       - type: file
         path: ../linux/com.scorpionlegend.snagcraft.desktop
       - type: file
-        path: ../icons/snagcraft.png
+        path: ../icons/snagcraft-512.png
         dest-filename: com.scorpionlegend.snagcraft.png

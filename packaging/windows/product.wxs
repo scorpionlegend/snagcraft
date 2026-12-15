@@ -13,12 +13,14 @@
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">
-        <Directory Id="INSTALLFOLDER" Name="Programs\SnagCraft">
+        <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="SnagCraft">
           <Component Id="MainExe" Guid="4589ABAC-1495-4F9F-A0E0-9BFD2C387D31">
             <File Id="AppExe" Name="snagcraft.exe"
                   Source="..\..\app\target\release\snagcraft.exe"
                   DiskId="1" KeyPath="yes" />
           </Component>
+        </Directory>
         </Directory>
       </Directory>
 

@@ -7,7 +7,7 @@ VERSION="${1:?usage: build-packages.sh VERSION}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN="$ROOT/app/target/release/snagcraft"
 DESKTOP="$ROOT/packaging/linux/com.scorpionlegend.snagcraft.desktop"
-ICON="$ROOT/packaging/icons/snagcraft.png"
+ICON="$ROOT/packaging/icons/snagcraft-512.png"
 DIST="$ROOT/dist"
 mkdir -p "$DIST"
 
