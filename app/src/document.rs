@@ -3,6 +3,107 @@ use image::{imageops::FilterType, RgbaImage};
 
 use crate::annotation::Annotation;
 
+// ---------------------------------------------------------------- lasso geometry
+
+type LP = (f32, f32);
+
+fn cross(o: LP, a: LP, b: LP) -> f64 {
+    ((a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)) as f64
+}
+
+fn on_segment(p: LP, a: LP, b: LP) -> bool {
+    cross(a, b, p).abs() < 1e-9
+        && p.0 >= a.0.min(b.0) - 1e-9
+        && p.0 <= a.0.max(b.0) + 1e-9
+        && p.1 >= a.1.min(b.1) - 1e-9
+        && p.1 <= a.1.max(b.1) + 1e-9
+}
+
+/// True if segment `ab` crosses segment `cd`.
+fn seg_intersect(a: LP, b: LP, c: LP, d: LP) -> bool {
+    let d1 = cross(c, d, a);
+    let d2 = cross(c, d, b);
+    let d3 = cross(a, b, c);
+    let d4 = cross(a, b, d);
+    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+    {
+        return true;
+    }
+    d1.abs() < 1e-9 && on_segment(a, c, d)
+        || d2.abs() < 1e-9 && on_segment(b, c, d)
+        || d3.abs() < 1e-9 && on_segment(c, a, b)
+        || d4.abs() < 1e-9 && on_segment(d, a, b)
+}
+
+/// Ray-casting point-in-polygon test.
+pub fn point_in_polygon(p: LP, poly: &[LP]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (xi, yi) = poly[i];
+        let (xj, yj) = poly[j];
+        if (yi > p.1) != (yj > p.1) && p.0 < (xj - xi) * (p.1 - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Whether any part of `rect` lies inside or crosses the lasso polygon.
+pub fn rect_hits_lasso(r: Rect, poly: &[LP]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    for &p in poly {
+        if r.contains(Pos2::new(p.0, p.1)) {
+            return true;
+        }
+    }
+    let corners = [
+        r.min,
+        r.max,
+        r.left_top(),
+        r.right_top(),
+        r.left_bottom(),
+        r.right_bottom(),
+    ];
+    for &c in &corners {
+        if point_in_polygon((c.x, c.y), poly) {
+            return true;
+        }
+    }
+    let redges = [
+        (r.left_top(), r.right_top()),
+        (r.right_top(), r.right_bottom()),
+        (r.right_bottom(), r.left_bottom()),
+        (r.left_bottom(), r.left_top()),
+    ];
+    for i in 0..n {
+        let a = poly[i];
+        let b = poly[(i + 1) % n];
+        for (c, d) in redges {
+            if seg_intersect(a, b, (c.x, c.y), (d.x, d.y)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Indices of annotations whose bounds intersect the lasso polygon.
+pub fn lasso_select_indices(annotations: &[Annotation], poly: &[LP]) -> Vec<usize> {
+    (0..annotations.len())
+        .filter(|&i| rect_hits_lasso(annotations[i].bounds(), poly))
+        .collect()
+}
+
 struct Snapshot {
     base: RgbaImage,
     annotations: Vec<Annotation>,
@@ -12,7 +113,7 @@ struct Snapshot {
 pub struct Document {
     pub base: RgbaImage,
     pub annotations: Vec<Annotation>,
-    pub selected: Option<usize>,
+    pub selected: Vec<usize>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     dirty: bool,
@@ -28,7 +129,7 @@ impl Document {
         Self {
             base,
             annotations: Vec::new(),
-            selected: None,
+            selected: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
             dirty: true,
@@ -88,7 +189,7 @@ impl Document {
                 base: std::mem::replace(&mut self.base, s.base),
                 annotations: std::mem::replace(&mut self.annotations, s.annotations),
             });
-            self.selected = None;
+            self.selected.clear();
             self.dirty = true;
             self.edited = true;
             true
@@ -103,7 +204,7 @@ impl Document {
                 base: std::mem::replace(&mut self.base, s.base),
                 annotations: std::mem::replace(&mut self.annotations, s.annotations),
             });
-            self.selected = None;
+            self.selected.clear();
             self.dirty = true;
             self.edited = true;
             true
@@ -119,36 +220,89 @@ impl Document {
     }
 
     pub fn remove_selected(&mut self) -> bool {
-        if let Some(i) = self.selected.take()
-            && i < self.annotations.len()
-        {
-            self.push_undo();
-            self.annotations.remove(i);
-            return true;
+        if self.selected.is_empty() {
+            return false;
         }
-        false
+        self.push_undo();
+        let mut idxs: Vec<usize> = self.selected.clone();
+        idxs.sort_unstable();
+        idxs.reverse();
+        for i in idxs {
+            if i < self.annotations.len() {
+                self.annotations.remove(i);
+            }
+        }
+        self.selected.clear();
+        true
     }
 
     pub fn raise_selected(&mut self) {
-        if let Some(i) = self.selected
-            && i + 1 < self.annotations.len()
-        {
-            self.push_undo();
-            let a = self.annotations.remove(i);
-            self.annotations.push(a);
-            self.selected = Some(self.annotations.len() - 1);
+        if self.selected.is_empty() {
+            return;
         }
+        let idxs: Vec<usize> = self.selected.clone();
+        if idxs.iter().all(|&i| i + 1 >= self.annotations.len()) {
+            return;
+        }
+        self.push_undo();
+        let mut items: Vec<Annotation> = Vec::new();
+        for (i, a) in self.annotations.drain(..).enumerate() {
+            if idxs.contains(&i) {
+                items.push(a);
+            }
+        }
+        let start = self.annotations.len();
+        let mut new_sel = Vec::new();
+        for (k, a) in items.into_iter().enumerate() {
+            self.annotations.push(a);
+            new_sel.push(start + k);
+        }
+        self.selected = new_sel;
     }
 
     pub fn lower_selected(&mut self) {
-        if let Some(i) = self.selected
-            && i > 0
-        {
-            self.push_undo();
-            let a = self.annotations.remove(i);
-            self.annotations.insert(i - 1, a);
-            self.selected = Some(i - 1);
+        if self.selected.is_empty() {
+            return;
         }
+        let idxs: Vec<usize> = self.selected.clone();
+        self.push_undo();
+        let mut items: Vec<Annotation> = Vec::new();
+        for (i, a) in self.annotations.drain(..).enumerate() {
+            if idxs.contains(&i) {
+                items.push(a);
+            }
+        }
+        let mut new_sel = Vec::new();
+        for (k, a) in items.into_iter().enumerate() {
+            self.annotations.insert(k, a);
+            new_sel.push(k);
+        }
+        self.selected = new_sel;
+    }
+
+    /// Duplicate every selected annotation (offset copy) and select the copies.
+    pub fn copy_selected(&mut self) -> bool {
+        if self.selected.is_empty() {
+            return false;
+        }
+        let mut copies: Vec<Annotation> = Vec::new();
+        for &i in &self.selected {
+            if let Some(a) = self.annotations.get(i).cloned() {
+                let mut c = a;
+                c.translate(Vec2::new(24.0, 0.0));
+                copies.push(c);
+            }
+        }
+        if copies.is_empty() {
+            return false;
+        }
+        self.push_undo();
+        let start = self.annotations.len();
+        for c in copies {
+            self.annotations.push(c);
+        }
+        self.selected = (start..self.annotations.len()).collect();
+        true
     }
 
     /// Mark the base image as changed (texture refresh + thumbnail update).
@@ -224,7 +378,7 @@ impl Document {
         for a in &mut self.annotations {
             a.translate(d);
         }
-        self.selected = None;
+        self.selected.clear();
         self.dirty = true;
     }
 
@@ -283,7 +437,7 @@ impl Document {
         for a in &mut self.annotations {
             a.remap(|p| Pos2::new(p.x * fx, p.y * fy), s);
         }
-        self.selected = None;
+        self.selected.clear();
         self.dirty = true;
     }
 
@@ -306,7 +460,7 @@ impl Document {
                 a.remap(|p| Pos2::new(p.y, w - p.x), 1.0);
             }
         }
-        self.selected = None;
+        self.selected.clear();
         self.dirty = true;
     }
 
@@ -318,7 +472,7 @@ impl Document {
         for a in &mut self.annotations {
             a.remap(|p| Pos2::new(w - p.x, h - p.y), 1.0);
         }
-        self.selected = None;
+        self.selected.clear();
         self.dirty = true;
     }
 
@@ -391,7 +545,7 @@ impl Document {
                 );
             }
         }
-        self.selected = None;
+        self.selected.clear();
         self.dirty = true;
     }
 
@@ -559,5 +713,108 @@ mod tests {
         doc.remove_background(40.0);
         assert_eq!(doc.base.get_pixel(0, 0).0[3], 0);
         assert_eq!(doc.base.get_pixel(10, 10).0[3], 255);
+    }
+
+    #[test]
+    fn lasso_select_indices_hits_overlapping_annotations() {
+        use crate::annotation::Annotation;
+        use egui::Color32;
+
+        let mut doc = Document::new(RgbaImage::new(100, 100));
+        doc.annotations.push(Annotation::Box {
+            rect: Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(20.0, 20.0)),
+            color: Color32::WHITE,
+            width: 2.0,
+            filled: true,
+        });
+        doc.annotations.push(Annotation::Box {
+            rect: Rect::from_min_size(Pos2::new(50.0, 50.0), Vec2::new(20.0, 20.0)),
+            color: Color32::WHITE,
+            width: 2.0,
+            filled: true,
+        });
+        // A lasso covering the left half only (right box is outside).
+        let poly = vec![(0.0, 0.0), (45.0, 0.0), (45.0, 45.0), (0.0, 45.0)];
+        let idxs = lasso_select_indices(&doc.annotations, &poly);
+        assert_eq!(idxs, vec![0]);
+
+        // A lasso around both boxes.
+        let poly2 = vec![(0.0, 0.0), (75.0, 0.0), (75.0, 75.0), (0.0, 75.0)];
+        assert_eq!(lasso_select_indices(&doc.annotations, &poly2), vec![0, 1]);
+    }
+
+    #[test]
+    fn rect_hits_lasso_detects_overlap() {
+        // Polygon entirely outside the rect.
+        let r = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(10.0, 10.0));
+        let poly = vec![(20.0, 20.0), (40.0, 20.0), (40.0, 40.0), (20.0, 40.0)];
+        assert!(!rect_hits_lasso(r, &poly));
+
+        // Polygon vertex inside the rect.
+        let poly2 = vec![(5.0, 5.0), (30.0, 5.0), (30.0, 30.0), (5.0, 30.0)];
+        assert!(rect_hits_lasso(r, &poly2));
+
+        // Rect corner inside the polygon.
+        let poly3 = vec![(0.0, 0.0), (50.0, 0.0), (50.0, 50.0), (0.0, 50.0)];
+        assert!(rect_hits_lasso(r, &poly3));
+
+        // Polygon edge crossing the rect (edge x=5 passes through the rect).
+        let poly4 = vec![(5.0, -5.0), (15.0, -5.0), (15.0, 15.0), (5.0, 15.0)];
+        assert!(rect_hits_lasso(r, &poly4));
+
+        // Degenerate polygon.
+        let poly5 = vec![(5.0, 5.0), (5.0, 5.0)];
+        assert!(!rect_hits_lasso(r, &poly5));
+    }
+
+    #[test]
+    fn copy_selected_duplicates_and_selects_copies() {
+        use crate::annotation::Annotation;
+        use egui::Color32;
+
+        let mut doc = Document::new(RgbaImage::new(100, 100));
+        doc.annotations.push(Annotation::Box {
+            rect: Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(5.0, 5.0)),
+            color: Color32::WHITE,
+            width: 2.0,
+            filled: true,
+        });
+        doc.annotations.push(Annotation::Box {
+            rect: Rect::from_min_size(Pos2::new(40.0, 40.0), Vec2::new(5.0, 5.0)),
+            color: Color32::WHITE,
+            width: 2.0,
+            filled: true,
+        });
+        doc.selected = vec![0, 1];
+        assert!(doc.copy_selected());
+        assert_eq!(doc.annotations.len(), 4);
+        // Copies are offset by (24, 0).
+        assert_eq!(
+            doc.annotations[2].bounds().min,
+            Pos2::new(34.0, 10.0)
+        );
+        assert_eq!(doc.selected, vec![2, 3]);
+    }
+
+    #[test]
+    fn remove_selected_removes_all_selected() {
+        use crate::annotation::Annotation;
+        use egui::Color32;
+
+        let mut doc = Document::new(RgbaImage::new(100, 100));
+        for y in 0..3 {
+            doc.annotations.push(Annotation::Box {
+                rect: Rect::from_min_size(Pos2::new(0.0, y as f32 * 10.0), Vec2::new(5.0, 5.0)),
+                color: Color32::WHITE,
+                width: 2.0,
+                filled: true,
+            });
+        }
+        doc.selected = vec![0, 1, 2];
+        assert!(doc.remove_selected());
+        assert!(doc.annotations.is_empty());
+        assert!(doc.selected.is_empty());
+        // Removing again is a no-op returning false.
+        assert!(!doc.remove_selected());
     }
 }

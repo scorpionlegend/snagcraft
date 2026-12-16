@@ -44,6 +44,8 @@ grab its text with OCR, and send it anywhere — without accounts, subscriptions
 ### Annotate like a pro
 - **Arrows, lines, shapes, callouts, stamps, spotlight, magnify lenses, numbered step
   markers, pen, text, and highlight** — all fully editable after you draw them
+- **Lasso selection**: drag a lasso over the canvas to select every overlapping item;
+  then move the selection, cut it (delete all selected), or copy it (duplicate all selected)
 - **Quick styles & themes**: save reusable looks and pick a canvas theme
 - **Step recorder**: click through a workflow and SnagCraft builds a numbered visual guide
 - **Capture info strips** and one-click **step-guide composition** from your tray pages

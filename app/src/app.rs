@@ -107,10 +107,11 @@ enum Tool {
     Spotlight,
     Magnify,
     CutOut,
+    Lasso,
 }
 
 impl Tool {
-    fn all() -> [Tool; 17] {
+    fn all() -> [Tool; 18] {
         [
             Tool::Select,
             Tool::Crop,
@@ -129,6 +130,7 @@ impl Tool {
             Tool::Spotlight,
             Tool::Magnify,
             Tool::CutOut,
+            Tool::Lasso,
         ]
     }
 
@@ -151,6 +153,7 @@ impl Tool {
             Tool::Spotlight => "Spotlight",
             Tool::Magnify => "Magnify",
             Tool::CutOut => "Cut out",
+            Tool::Lasso => "Lasso",
         }
     }
 
@@ -173,6 +176,7 @@ impl Tool {
             Tool::Spotlight => "Drag over the part to keep clear; everything around it dims.",
             Tool::Magnify => "Drag over an area to magnify it. Drag the lens to reposition it.",
             Tool::CutOut => "Drag a band to remove: wide drags cut horizontally, tall drags vertically. The pieces join (optionally with a torn edge).",
+            Tool::Lasso => "Drag to lasso-select overlapping items. Then move, cut, or copy the selection.",
         }
     }
 }
@@ -216,6 +220,7 @@ enum Draft {
     Pen { points: Vec<Pos2> },
     Crop { start: Pos2, current: Pos2 },
     Blur { start: Pos2, current: Pos2 },
+    Lasso { points: Vec<Pos2> },
 }
 
 /// One saved capture preset: a name and a fixed capture size.
@@ -2952,8 +2957,12 @@ impl SnagApp {
                             ui.close();
                         }
                         ui.separator();
-                        if ui.add_enabled(self.doc.selected.is_some(), egui::Button::new("Delete selected")).clicked() {
+                        if ui.add_enabled(!self.doc.selected.is_empty(), egui::Button::new("Delete selected")).clicked() {
                             self.doc.remove_selected();
+                            ui.close();
+                        }
+                        if ui.add_enabled(!self.doc.selected.is_empty(), egui::Button::new("Copy selected")).clicked() {
+                            self.doc.copy_selected();
                             ui.close();
                         }
                     });
@@ -3396,37 +3405,54 @@ impl SnagApp {
     }
 
     fn apply_color_to_selected(&mut self, c: Color32) {
-        if let Some(i) = self.doc.selected
-            && i < self.doc.annotations.len()
-        {
-            self.doc.push_undo();
-            self.doc.annotations[i].set_color(c);
+        if self.doc.selected.is_empty() {
+            return;
+        }
+        self.doc.push_undo();
+        for &i in &self.doc.selected {
+            if i < self.doc.annotations.len() {
+                self.doc.annotations[i].set_color(c);
+            }
         }
     }
 
     fn apply_width_to_selected(&mut self, w: f32) {
-        if let Some(i) = self.doc.selected
-            && i < self.doc.annotations.len()
-        {
-            self.doc.push_undo();
-            self.doc.annotations[i].set_width(w);
+        if self.doc.selected.is_empty() {
+            return;
+        }
+        self.doc.push_undo();
+        for &i in &self.doc.selected {
+            if i < self.doc.annotations.len() {
+                self.doc.annotations[i].set_width(w);
+            }
         }
     }
 
     fn selection_section(&mut self, ui: &mut Ui) {
-        let Some(i) = self.doc.selected else {
-            return;
-        };
-        if i >= self.doc.annotations.len() {
-            self.doc.selected = None;
+        if self.doc.selected.is_empty() {
             return;
         }
+        if self
+            .doc
+            .selected
+            .iter()
+            .any(|&i| i >= self.doc.annotations.len())
+        {
+            self.doc.selected.retain(|&i| i < self.doc.annotations.len());
+            if self.doc.selected.is_empty() {
+                return;
+            }
+        }
+        let Some(i) = self.doc.selected.first().copied() else {
+            return;
+        };
         ui.separator();
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(format!(
-                    "Selected: {}",
-                    self.doc.annotations[i].kind_name()
+                    "Selected: {} ({} total)",
+                    self.doc.annotations[i].kind_name(),
+                    self.doc.selected.len()
                 ))
                 .strong()
                 .color(self.palette.text),
@@ -3456,6 +3482,9 @@ impl SnagApp {
             }
             if ui.button("Send back").clicked() {
                 self.doc.lower_selected();
+            }
+            if ui.button("Copy").clicked() {
+                self.doc.copy_selected();
             }
         });
 
@@ -3545,7 +3574,7 @@ impl SnagApp {
                 .size(12.0)
                 .color(self.palette.subtle),
         );
-        if self.tool == Tool::Select && self.doc.selected.is_some() {
+        if self.tool == Tool::Select && !self.doc.selected.is_empty() {
             ui.label(
                 RichText::new("Tip: drag the object to move it, or empty space to pan.")
                     .size(12.0)
@@ -4400,11 +4429,17 @@ impl SnagApp {
             match self.tool {
                 Tool::Select => {
                     let hit = self.doc.hit(p, view.len_to_image(8.0));
-                    self.doc.selected = hit;
-                    self.moving = hit.is_some();
-                    self.panning = hit.is_none();
-                    if self.moving {
-                        self.doc.push_undo();
+                    if let Some(i) = hit {
+                        // Keep the whole selection if the drag starts on an
+                        // already-selected item (so multi-selection can be moved).
+                        if !self.doc.selected.contains(&i) {
+                            self.doc.selected = vec![i];
+                            self.doc.push_undo();
+                        }
+                        self.moving = true;
+                    } else {
+                        self.moving = false;
+                        self.panning = true;
                     }
                 }
                 Tool::Crop => self.draft = Some(Draft::Crop { start: p, current: p }),
@@ -4421,6 +4456,7 @@ impl SnagApp {
                     }
                 }
                 Tool::Pen => self.draft = Some(Draft::Pen { points: vec![p] }),
+                Tool::Lasso => self.draft = Some(Draft::Lasso { points: vec![p] }),
                 Tool::Arrow | Tool::Line | Tool::BoxShape | Tool::Ellipse | Tool::Highlight => {
                     self.draft = Some(Draft::Shape { start: p, current: p })
                 }
@@ -4444,14 +4480,28 @@ impl SnagApp {
                             points.push(p);
                         }
                     }
+                    Some(Draft::Lasso { points }) => {
+                        if points
+                            .last()
+                            .is_none_or(|l| l.distance(p) > view.len_to_image(2.5))
+                        {
+                            points.push(p);
+                        }
+                    }
                     None => {}
                 }
                 if self.moving
                     && self.tool == Tool::Select
-                    && let Some(i) = self.doc.selected
                 {
-                    let d = view.screen_vec_to_image(response.drag_delta());
-                    self.doc.annotations[i].translate(d);
+                    let idxs: Vec<usize> = self.doc.selected.clone();
+                    if !idxs.is_empty() {
+                        let d = view.screen_vec_to_image(response.drag_delta());
+                        for i in idxs {
+                            if i < self.doc.annotations.len() {
+                                self.doc.annotations[i].translate(d);
+                            }
+                        }
+                    }
                 }
                 if self.move_from.is_some() {
                     self.move_to = Some(p);
@@ -4491,7 +4541,7 @@ impl SnagApp {
                         let ann = self.make_shape(start, current);
                         self.doc.push_undo();
                         self.doc.annotations.push(ann);
-                        self.doc.selected = Some(self.doc.annotations.len() - 1);
+                        self.doc.selected = vec![self.doc.annotations.len() - 1];
                     }
                 }
                 Some(Draft::Pen { points }) => {
@@ -4502,7 +4552,19 @@ impl SnagApp {
                             color: self.style.color,
                             width: self.style.width,
                         });
-                        self.doc.selected = Some(self.doc.annotations.len() - 1);
+                        self.doc.selected = vec![self.doc.annotations.len() - 1];
+                    }
+                }
+                Some(Draft::Lasso { points }) => {
+                    if points.len() >= 3 {
+                        let poly: Vec<(f32, f32)> = points.iter().map(|p| (p.x, p.y)).collect();
+                        let idxs = crate::document::lasso_select_indices(&self.doc.annotations, &poly);
+                        if idxs.is_empty() {
+                            self.status = "Lasso: nothing inside the shape.".into();
+                        } else {
+                            self.doc.selected = idxs.clone();
+                            self.status = format!("Lasso: {} item(s) selected.", idxs.len()).into();
+                        }
                     }
                 }
                 Some(Draft::Crop { start, current }) => {
@@ -4522,7 +4584,7 @@ impl SnagApp {
                                     color: self.style.color,
                                     font_size: self.style.font_size,
                                 });
-                                self.doc.selected = Some(self.doc.annotations.len() - 1);
+                                self.doc.selected = vec![self.doc.annotations.len() - 1];
                             }
                             Tool::Spotlight => {
                                 self.doc.push_undo();
@@ -4530,7 +4592,7 @@ impl SnagApp {
                                     rect: r,
                                     alpha: self.style.spotlight_alpha,
                                 });
-                                self.doc.selected = Some(self.doc.annotations.len() - 1);
+                                self.doc.selected = vec![self.doc.annotations.len() - 1];
                             }
                             Tool::Magnify => {
                                 let rad = self.style.magnify_radius;
@@ -4546,7 +4608,7 @@ impl SnagApp {
                                     radius: rad,
                                     color: self.style.color,
                                 });
-                                self.doc.selected = Some(self.doc.annotations.len() - 1);
+                                self.doc.selected = vec![self.doc.annotations.len() - 1];
                             }
                             Tool::CutOut => {
                                 let horizontal = r.width() >= r.height();
@@ -4571,8 +4633,9 @@ impl SnagApp {
             if self
                 .doc
                 .selected
-                .and_then(|i| self.doc.annotations.get(i))
-                .is_some_and(|a| matches!(a, Annotation::Magnify { .. }))
+                .iter()
+                .filter_map(|&i| self.doc.annotations.get(i))
+                .any(|a| matches!(a, Annotation::Magnify { .. }))
             {
                 self.magnify_cache = None;
             }
@@ -4593,7 +4656,7 @@ impl SnagApp {
                         color: self.style.color,
                         size: self.style.font_size,
                     });
-                    self.doc.selected = Some(self.doc.annotations.len() - 1);
+                    self.doc.selected = vec![self.doc.annotations.len() - 1];
                 }
                 Tool::Step => {
                     self.doc.push_undo();
@@ -4604,7 +4667,7 @@ impl SnagApp {
                         radius: self.style.step_radius,
                     });
                     self.step_next += 1;
-                    self.doc.selected = Some(self.doc.annotations.len() - 1);
+                    self.doc.selected = vec![self.doc.annotations.len() - 1];
                 }
                 Tool::Stamp => {
                     self.doc.push_undo();
@@ -4614,10 +4677,11 @@ impl SnagApp {
                         color: self.style.color,
                         size: self.style.step_radius * 2.2,
                     });
-                    self.doc.selected = Some(self.doc.annotations.len() - 1);
+                    self.doc.selected = vec![self.doc.annotations.len() - 1];
                 }
                 Tool::Select => {
-                    self.doc.selected = self.doc.hit(p, view.len_to_image(6.0));
+                    let hit = self.doc.hit(p, view.len_to_image(6.0));
+                    self.doc.selected = hit.into_iter().collect();
                 }
                 _ => {}
             }
@@ -4626,7 +4690,8 @@ impl SnagApp {
         if response.double_clicked()
             && let Some(p) = pointer_img
         {
-            self.doc.selected = self.doc.hit(p, view.len_to_image(6.0));
+            let hit = self.doc.hit(p, view.len_to_image(6.0));
+            self.doc.selected = hit.into_iter().collect();
         }
 
         if response.hovered() {
@@ -4722,22 +4787,22 @@ impl SnagApp {
             }
         }
 
-        if let Some(i) = self.doc.selected
-            && let Some(a) = self.doc.annotations.get(i)
-        {
-            let r = view.rect_to_screen(a.bounds()).expand(4.0);
-            painter.rect_stroke(
-                r,
-                CornerRadius::same(2),
-                Stroke::new(1.2, ACCENT),
-                StrokeKind::Outside,
-            );
-            for corner in [r.left_top(), r.right_top(), r.left_bottom(), r.right_bottom()] {
-                painter.rect_filled(
-                    Rect::from_center_size(corner, Vec2::splat(6.0)),
-                    CornerRadius::same(1),
-                    ACCENT,
+        for &i in &self.doc.selected {
+            if let Some(a) = self.doc.annotations.get(i) {
+                let r = view.rect_to_screen(a.bounds()).expand(4.0);
+                painter.rect_stroke(
+                    r,
+                    CornerRadius::same(2),
+                    Stroke::new(1.2, ACCENT),
+                    StrokeKind::Outside,
                 );
+                for corner in [r.left_top(), r.right_top(), r.left_bottom(), r.right_bottom()] {
+                    painter.rect_filled(
+                        Rect::from_center_size(corner, Vec2::splat(6.0)),
+                        CornerRadius::same(1),
+                        ACCENT,
+                    );
+                }
             }
         }
 
@@ -4746,6 +4811,15 @@ impl SnagApp {
                 self.make_shape(*start, *current).draw(&painter, &view);
             }
             Some(Draft::Pen { points }) => {
+                if points.len() >= 2 {
+                    let pts: Vec<Pos2> = points.iter().map(|p| view.to_screen(*p)).collect();
+                    painter.add(Shape::line(
+                        pts,
+                        Stroke::new((self.style.width * view.scale).max(1.0), self.style.color),
+                    ));
+                }
+            }
+            Some(Draft::Lasso { points }) => {
                 if points.len() >= 2 {
                     let pts: Vec<Pos2> = points.iter().map(|p| view.to_screen(*p)).collect();
                     painter.add(Shape::line(
@@ -5264,7 +5338,7 @@ impl eframe::App for SnagApp {
                     color: self.style.color,
                     size: self.style.font_size,
                 });
-                self.doc.selected = Some(self.doc.annotations.len() - 1);
+                self.doc.selected = vec![self.doc.annotations.len() - 1];
                 self.status = "Recognized text inserted.".into();
                 close_clicked = true;
             }
@@ -5650,6 +5724,12 @@ fn draw_tool_icon(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color3
             painter.line_segment([a + Vec2::new(2.0, 1.0), rect.right_top() + Vec2::new(-2.0, 4.0)], stroke);
             painter.line_segment([b + Vec2::new(2.0, -1.0), rect.right_bottom() + Vec2::new(-2.0, -4.0)], stroke);
         }
+        Tool::Lasso => {
+            // A lasso: a loop with a dangling handle.
+            let c = rect.center();
+            painter.circle_stroke(c, 5.0, stroke);
+            painter.line_segment([c - Vec2::new(5.0, 0.0), c + Vec2::new(6.0, 2.0)], stroke);
+        }
     }
 }
 
@@ -5942,6 +6022,6 @@ fn demo_document() -> Document {
         rect: Rect::from_min_size(egui::pos2(110.0, 244.0), Vec2::new(560.0, 132.0)),
         color: Color32::from_rgba_unmultiplied(255, 214, 0, 80),
     });
-    doc.selected = Some(2);
+    doc.selected = vec![2];
     doc
 }
