@@ -17,6 +17,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\..\dist
 OutputBaseFilename=snagcraft-setup-{#MyAppVersion}
+SetupIconFile=snagcraft.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

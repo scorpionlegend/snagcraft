@@ -47,6 +47,9 @@ fn main() {
         .with_inner_size([1360.0, 860.0])
         .with_min_inner_size([900.0, 600.0])
         .with_title("SnagCraft");
+    if let Some(icon) = load_window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     if shot_mode {
         viewport = viewport.with_active(false);
         #[cfg(target_os = "windows")]
@@ -67,6 +70,19 @@ fn main() {
     ) {
         show_start_error(&format!("SnagCraft could not start:\n\n{e}"));
     }
+}
+
+/// Decode the embedded app icon (256×256) for the window/taskbar.
+fn load_window_icon() -> Option<std::sync::Arc<eframe::egui::IconData>> {
+    let bytes = include_bytes!("../../packaging/icons/snagcraft.png");
+    let img = image::load_from_memory(bytes).ok()?;
+    let img = img.resize_exact(256, 256, image::imageops::FilterType::Triangle);
+    let rgba = img.to_rgba8();
+    Some(std::sync::Arc::new(eframe::egui::IconData {
+        rgba: rgba.into_raw(),
+        width: 256,
+        height: 256,
+    }))
 }
 
 /// Report a startup failure visibly even without a console attached.

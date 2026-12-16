@@ -5437,7 +5437,7 @@ impl SnagApp {
 fn draw_logo(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(6), ACCENT);
+    p.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(0x6e, 0xbb, 0xe8));
     let inner = Rect::from_center_size(rect.center(), Vec2::new(12.0, 9.0));
     p.rect_stroke(
         inner,
