@@ -13,6 +13,16 @@ grab its text with OCR, and send it anywhere — without accounts, subscriptions
 
 ![SnagCraft editor](site/screenshot.png)
 
+*Dark mode — annotate, step guides, and the pages tray.*
+
+![SnagCraft in light mode](site/screenshot-light.png)
+
+*Light mode.*
+
+![SnagCraft capture selection](site/screenshot-capture.png)
+
+*Picking a capture region on a frozen screenshot.*
+
 <p>
   <a href="https://github.com/scorpionlegend/snagcraft/releases/latest"><b>⬇ Download the latest release</b></a>
   &nbsp;·&nbsp;
