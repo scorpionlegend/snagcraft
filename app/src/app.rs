@@ -202,7 +202,7 @@ impl Default for Style {
             blur_strength: 12.0,
             pixelate: true,
             step_radius: 18.0,
-            stamp_glyph: "âœ“".into(),
+            stamp_glyph: "✓".into(),
             spotlight_alpha: 160,
             magnify_radius: 90.0,
         }
@@ -236,9 +236,9 @@ fn default_presets() -> Vec<CapturePreset> {
         hotkey: String::new(),
     };
     vec![
-        mk("640 Ã— 360", 640, 360),
-        mk("1280 Ã— 720", 1280, 720),
-        mk("1920 Ã— 1080", 1920, 1080),
+        mk("640 × 360", 640, 360),
+        mk("1280 × 720", 1280, 720),
+        mk("1920 × 1080", 1920, 1080),
         mk("A4 (print)", 2480, 3508),
         mk("Half screen", 960, 540),
     ]
@@ -920,7 +920,7 @@ impl SnagApp {
             painter.text(
                 xr.center(),
                 Align2::CENTER_CENTER,
-                "Ã—",
+                "×",
                 FontId::proportional(12.0),
                 Color32::WHITE,
             );
@@ -1283,7 +1283,7 @@ impl SnagApp {
                 if let Ok(mut cb) = arboard::Clipboard::new() {
                     let _ = cb.set_text(url.clone());
                 }
-                self.status = format!("Published â€” link copied: {url}");
+                self.status = format!("Published — link copied: {url}");
             }
             Err(e) => self.status = e,
         }
@@ -1291,7 +1291,7 @@ impl SnagApp {
 
     fn transcribe_cloud_audio(&mut self) {
         let Some(wav) = self.last_audio_wav.clone() else {
-            self.status = "No recorded audio yet â€” record with the microphone first.".into();
+            self.status = "No recorded audio yet — record with the microphone first.".into();
             return;
         };
         let Some(s) = self.ai_settings() else {
@@ -1314,7 +1314,7 @@ impl SnagApp {
 
     fn transcribe_last_audio(&mut self) {
         let Some(wav) = self.last_audio_wav.clone() else {
-            self.status = "No recorded audio yet â€” record with the microphone first.".into();
+            self.status = "No recorded audio yet — record with the microphone first.".into();
             return;
         };
         match crate::ai::transcribe(&wav) {
@@ -1580,7 +1580,7 @@ impl SnagApp {
                             ui.selectable_value(&mut self.lib_sort, "name".into(), "Name");
                             ui.selectable_value(&mut self.lib_sort, "size".into(), "Largest");
                         });
-                    if ui.button("Importâ€¦").clicked() {
+                    if ui.button("Import…").clicked() {
                         import = true;
                     }
                     if ui.button("Refresh").clicked() {
@@ -1670,7 +1670,7 @@ impl SnagApp {
                                             );
                                             if !entry.tags.is_empty() {
                                                 ui.label(
-                                                    RichText::new(entry.tags.join(" Â· "))
+                                                    RichText::new(entry.tags.join(" · "))
                                                         .size(11.0)
                                                         .color(self.palette.subtle),
                                                 );
@@ -1692,7 +1692,7 @@ impl SnagApp {
                             ui.label(RichText::new(&entry.title).strong().color(self.palette.text));
                             ui.label(
                                 RichText::new(format!(
-                                    "{} Â· {}Ã—{} Â· {}",
+                                    "{} · {}×{} · {}",
                                     entry.kind,
                                     entry.width,
                                     entry.height,
@@ -1733,7 +1733,7 @@ impl SnagApp {
                                 if ui.button("Keep").clicked() {
                                     self.lib_confirm_delete = false;
                                 }
-                            } else if ui.button("Deleteâ€¦").clicked() {
+                            } else if ui.button("Delete…").clicked() {
                                 self.lib_confirm_delete = true;
                             }
                         } else {
@@ -1836,7 +1836,7 @@ impl SnagApp {
                     RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())
                 {
                     self.push_page(Document::new(rgba), "Pasted image");
-                    self.status = format!("Pasted {} Ã— {} px.", img.width, img.height);
+                    self.status = format!("Pasted {} × {} px.", img.width, img.height);
                 }
             }
             Err(e) => self.status = format!("Nothing to paste: {e}"),
@@ -1877,9 +1877,9 @@ impl SnagApp {
             exact,
         });
         self.status = if self.capture_delay > 0 {
-            format!("Capturing in {} sâ€¦", self.capture_delay)
+            format!("Capturing in {} s…", self.capture_delay)
         } else {
-            "Capturing the screenâ€¦".into()
+            "Capturing the screen…".into()
         };
         ctx.request_repaint();
     }
@@ -1916,7 +1916,7 @@ impl SnagApp {
             last: None,
             stalled: 0,
         });
-        self.status = "Scrolling capture startingâ€¦".into();
+        self.status = "Scrolling capture starting…".into();
         ctx.request_repaint();
     }
 
@@ -1967,7 +1967,7 @@ impl SnagApp {
                     sc.base = Some(frame.clone());
                     sc.last = Some(frame);
                     self.status =
-                        "Base frame captured â€” now scroll the content under the areaâ€¦".into();
+                        "Base frame captured — now scroll the content under the area…".into();
                     return;
                 }
                 let prev = sc.base.clone().unwrap();
@@ -1980,7 +1980,7 @@ impl SnagApp {
                         sc.stalled = if grew { 0 } else { sc.stalled + 1 };
                         let h = sc.base.as_ref().unwrap().height();
                         self.status = format!(
-                            "Scrolling captureâ€¦ {h} px tall{}",
+                            "Scrolling capture… {h} px tall{}",
                             if sc.stalled >= 3 { " (no new content)" } else { "" }
                         );
                     }
@@ -2013,8 +2013,8 @@ impl SnagApp {
                 );
             }
             let (w, h) = (w0, h0);
-            self.push_page(Document::new(base), format!("Scrolling {w}Ã—{h}"));
-            self.status = format!("Scrolling capture finished: {w} Ã— {h} px.");
+            self.push_page(Document::new(base), format!("Scrolling {w}×{h}"));
+            self.status = format!("Scrolling capture finished: {w} × {h} px.");
         } else {
             self.status = "Scrolling capture cancelled.".into();
         }
@@ -2063,9 +2063,9 @@ impl SnagApp {
                         .preset
                         .as_ref()
                         .map(|p| p.name.clone())
-                        .unwrap_or_else(|| format!("{fw}Ã—{fh}"));
+                        .unwrap_or_else(|| format!("{fw}×{fh}"));
                     self.push_page(Document::new(cropped), format!("Capture {label}"));
-                    self.status = format!("Captured {fw} Ã— {fh} px ({label}).");
+                    self.status = format!("Captured {fw} × {fh} px ({label}).");
                     ctx.request_repaint();
                     return;
                 }
@@ -2136,7 +2136,7 @@ impl SnagApp {
             );
         }
 
-        self.push_page(Document::new(cropped), format!("Capture {w}Ã—{h}"));
+        self.push_page(Document::new(cropped), format!("Capture {w}×{h}"));
 
         // Multiple areas: every extra region becomes its own page.
         let extras = std::mem::take(&mut cap.extras);
@@ -2164,9 +2164,9 @@ impl SnagApp {
                     cap.cursor_size,
                 );
             }
-            self.push_page(Document::new(extra_img), format!("Capture {ew}Ã—{eh}"));
+            self.push_page(Document::new(extra_img), format!("Capture {ew}×{eh}"));
         }
-        self.status = format!("Captured {w} Ã— {h} px.");
+        self.status = format!("Captured {w} × {h} px.");
     }
 
     /// Interval / time-lapse: grab the same area every N seconds as new pages.
@@ -2194,7 +2194,7 @@ impl SnagApp {
                         self.cursor_size,
                     );
                 }
-                self.push_page(Document::new(img), format!("Interval {w}Ã—{h}"));
+                self.push_page(Document::new(img), format!("Interval {w}×{h}"));
                 self.status = "Interval capture taken.".into();
             }
             Err(e) => self.status = format!("Interval capture failed: {e}"),
@@ -2227,7 +2227,7 @@ impl SnagApp {
 
     fn ai_settings(&self) -> Option<crate::ai::AiSettings> {
         // Ollama works keyless locally, but may carry a key (Ollama Cloud /
-        // proxied instances) â€” always try the keychain for every provider.
+        // proxied instances) — always try the keychain for every provider.
         let api_key = self
             .ai_keyring_entry()
             .and_then(|e| e.get_password().ok())
@@ -2260,7 +2260,7 @@ impl SnagApp {
             ("abacus", "Abacus AI RouteLLM"),
             ("custom", "Custom (OpenAI-compatible)"),
         ];
-        egui::Window::new("Settings â€” AI provider")
+        egui::Window::new("Settings — AI provider")
             .collapsible(false)
             .resizable(false)
             .default_width(460.0)
@@ -2356,7 +2356,7 @@ impl SnagApp {
                 ui.separator();
                 if crate::ai::is_local_provider(&self.ai_provider) {
                     ui.label(
-                        RichText::new("API key (optional â€” local servers usually need none; set one only for cloud/proxied/auth setups)")
+                        RichText::new("API key (optional — local servers usually need none; set one only for cloud/proxied/auth setups)")
                             .size(12.0)
                             .color(self.palette.subtle),
                     );
@@ -2395,7 +2395,7 @@ impl SnagApp {
                             self.ai_key_status = "Key removed.".into();
                         }
                         if self.ai_key_saved() {
-                            ui.label(RichText::new("âœ“ saved").color(Color32::from_rgb(80, 200, 120)));
+                            ui.label(RichText::new("✓ saved").color(Color32::from_rgb(80, 200, 120)));
                         }
                     });
                 if !self.ai_key_status.is_empty() {
@@ -2568,7 +2568,7 @@ impl SnagApp {
             pip,
         };
         self.recording = Some(crate::recorder::start_recording(params, path));
-        self.status = "Recordingâ€¦ (Esc or Stop ends it)".into();
+        self.status = "Recording… (Esc or Stop ends it)".into();
         ctx.request_repaint();
     }
 
@@ -2620,7 +2620,7 @@ impl SnagApp {
     fn stop_recording_gif(&mut self) {
         if let Some(rec) = &self.recording {
             rec.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.status = "Finishing recordingâ€¦".into();
+            self.status = "Finishing recording…".into();
         }
     }
 
@@ -2838,7 +2838,7 @@ impl SnagApp {
 
                     #[cfg(not(target_os = "macos"))]
                     ui.menu_button("File", |ui| {
-                        if ui.button("Open imageâ€¦   Ctrl+O").clicked() {
+                        if ui.button("Open image…   Ctrl+O").clicked() {
                             self.open_image();
                             ui.close();
                         }
@@ -2846,43 +2846,43 @@ impl SnagApp {
                             self.save_image(false);
                             ui.close();
                         }
-                        if ui.button("Save asâ€¦").clicked() {
+                        if ui.button("Save as…").clicked() {
                             self.save_image(true);
                             ui.close();
                         }
-                        if ui.button("Save project (.snagx)â€¦").clicked() {
+                        if ui.button("Save project (.snagx)…").clicked() {
                             self.save_project(false);
                             ui.close();
                         }
-                        if ui.button("Save project asâ€¦").clicked() {
+                        if ui.button("Save project as…").clicked() {
                             self.save_project(true);
                             ui.close();
                         }
-                        if ui.button("Save page to libraryâ€¦").clicked() {
+                        if ui.button("Save page to library…").clicked() {
                             self.save_to_library();
                             ui.close();
                         }
-                        if ui.button("Open libraryâ€¦").clicked() {
+                        if ui.button("Open library…").clicked() {
                             self.show_library = true;
                             ui.close();
                         }
-                        if ui.button("Settingsâ€¦").clicked() {
+                        if ui.button("Settings…").clicked() {
                             self.show_settings = true;
                             ui.close();
                         }
-                        if ui.button("Printâ€¦   Ctrl+P").clicked() {
+                        if ui.button("Print…   Ctrl+P").clicked() {
                             self.print_image();
                             ui.close();
                         }
-                        if ui.button("Send copy to folderâ€¦").clicked() {
+                        if ui.button("Send copy to folder…").clicked() {
                             self.send_copy_to_folder();
                             ui.close();
                         }
-                        if ui.button("Email image (.eml)â€¦").clicked() {
+                        if ui.button("Email image (.eml)…").clicked() {
                             self.email_image();
                             ui.close();
                         }
-                        if ui.button("Publish share link (GitHub)â€¦").clicked() {
+                        if ui.button("Publish share link (GitHub)…").clicked() {
                             self.show_publish = true;
                             ui.close();
                         }
@@ -2897,7 +2897,7 @@ impl SnagApp {
                         }
                         ui.separator();
                         if crate::printer::supported() {
-                            if ui.button("Install printerâ€¦").clicked() {
+                            if ui.button("Install printer…").clicked() {
                                 self.status = match crate::printer::install() {
                                     Ok(m) => m,
                                     Err(e) => e,
@@ -2912,7 +2912,7 @@ impl SnagApp {
                                 ui.close();
                             }
                         } else {
-                            ui.add_enabled(false, egui::Button::new("Install printerâ€¦"))
+                            ui.add_enabled(false, egui::Button::new("Install printer…"))
                                 .on_hover_text("Printer setup is Windows-only for now.");
                         }
                         ui.separator();
@@ -2992,15 +2992,15 @@ impl SnagApp {
 
                     #[cfg(not(target_os = "macos"))]
                     ui.menu_button("Capture", |ui| {
-                        if ui.button("Regionâ€¦").clicked() {
+                        if ui.button("Region…").clicked() {
                             self.start_capture(ui.ctx());
                             ui.close();
                         }
-                        if ui.button("Scrolling captureâ€¦").clicked() {
+                        if ui.button("Scrolling capture…").clicked() {
                             self.start_scrolling_capture(ui.ctx());
                             ui.close();
                         }
-                        if ui.button("Window captureâ€¦").clicked() {
+                        if ui.button("Window capture…").clicked() {
                             self.window_list = capture::list_windows();
                             self.show_window_picker = true;
                             ui.close();
@@ -3069,14 +3069,14 @@ impl SnagApp {
                         }
                         ui.add_space(6.0);
                         if ui
-                            .add_enabled(self.doc.can_redo(), egui::Button::new("â†·"))
+                            .add_enabled(self.doc.can_redo(), egui::Button::new("↷"))
                             .on_hover_text("Redo")
                             .clicked()
                         {
                             self.doc.redo();
                         }
                         if ui
-                            .add_enabled(self.doc.can_undo(), egui::Button::new("â†¶"))
+                            .add_enabled(self.doc.can_undo(), egui::Button::new("↶"))
                             .on_hover_text("Undo")
                             .clicked()
                         {
@@ -3099,7 +3099,7 @@ impl SnagApp {
                     if !self.doc.is_empty() {
                         ui.label(
                             RichText::new(format!(
-                                "{} Ã— {} px",
+                                "{} × {} px",
                                 self.doc.base.width(),
                                 self.doc.base.height()
                             ))
@@ -3118,7 +3118,7 @@ impl SnagApp {
                     ui.separator();
                     ui.label(
                         RichText::new(format!(
-                            "Page {}/{} Â· {}",
+                            "Page {}/{} · {}",
                             self.active_page + 1,
                             self.pages.len(),
                             self.pages[self.active_page].title
@@ -3164,13 +3164,22 @@ impl SnagApp {
     fn properties_panel(&mut self, ui: &mut Ui) {
         egui::Panel::right("properties")
             .resizable(false)
-            .exact_size(256.0)
+            .exact_size(284.0)
             .frame(
                 egui::Frame::new()
                     .fill(self.palette.panel)
-                    .inner_margin(Margin::symmetric(12, 10)),
+                    .inner_margin(Margin::symmetric(8, 10)),
             )
             .show(ui, |ui| {
+                let avail = ui.available_width();
+                ui.set_max_width(avail);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                egui::ScrollArea::vertical()
+                    .id_salt("properties-scroll")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.set_max_width(avail);
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 if self.capture.is_some() {
                     self.capture_panel(ui);
                     return;
@@ -3198,7 +3207,7 @@ impl SnagApp {
                     ui.separator();
                     ui.label(RichText::new("Crop").strong().color(self.palette.text));
                     ui.label(
-                        RichText::new(format!("{} Ã— {} px", r.width(), r.height()))
+                        RichText::new(format!("{} × {} px", r.width(), r.height()))
                             .size(12.0)
                             .color(self.palette.subtle),
                     );
@@ -3219,6 +3228,7 @@ impl SnagApp {
                         }
                     });
                 }
+                    });
             });
     }
 
@@ -3285,7 +3295,7 @@ impl SnagApp {
             Tool::Stamp => {
                 ui.label(RichText::new("Stamp mark").size(12.0).color(self.palette.subtle));
                 ui.horizontal_wrapped(|ui| {
-                    for g in ["âœ“", "!", "?", "â˜…", "â™¥", "OK", "NO", "â†’"] {
+                    for g in ["✓", "!", "?", "★", "♥", "OK", "NO", "→"] {
                         if ui.button(g).clicked() {
                             self.style.stamp_glyph = g.to_string();
                         }
@@ -3309,7 +3319,7 @@ impl SnagApp {
         let mut apply_style: Option<usize> = None;
         let mut remove_style: Option<usize> = None;
         for (i, qs) in self.quick_styles.iter().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(18.0, 14.0), Sense::click());
                 ui.painter().rect_filled(rect, CornerRadius::same(3), qs.color);
                 if resp.clicked() {
@@ -3319,7 +3329,7 @@ impl SnagApp {
                 if ui.small_button("use").clicked() {
                     apply_style = Some(i);
                 }
-                if ui.small_button("Ã—").clicked() {
+                if ui.small_button("×").clicked() {
                     remove_style = Some(i);
                 }
             });
@@ -3422,7 +3432,7 @@ impl SnagApp {
                 }
             });
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Delete").clicked() {
                 self.doc.remove_selected();
             }
@@ -3441,7 +3451,7 @@ impl SnagApp {
                 .add(
                     egui::TextEdit::multiline(text)
                         .desired_rows(3)
-                        .desired_width(f32::INFINITY)
+                        .desired_width(ui.available_width())
                         .hint_text("Text"),
                 )
                 .changed();
@@ -3463,7 +3473,7 @@ impl SnagApp {
                     .add(
                         egui::TextEdit::multiline(text)
                             .desired_rows(2)
-                            .desired_width(f32::INFINITY)
+                            .desired_width(ui.available_width())
                             .hint_text("Callout text"),
                     )
                     .changed();
@@ -3556,9 +3566,9 @@ impl SnagApp {
         ui.checkbox(&mut self.multiple_areas, "Multiple areas per capture");
 
         ui.label(RichText::new("Exact size").size(12.0).color(self.palette.subtle));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::DragValue::new(&mut self.capture_exact_w).range(16..=8192));
-            ui.label("Ã—");
+            ui.label("×");
             ui.add(egui::DragValue::new(&mut self.capture_exact_h).range(16..=8192));
             let ctx = ui.ctx().clone();
             if ui.button("Capture").clicked() {
@@ -3573,11 +3583,11 @@ impl SnagApp {
         let mut hotkey_changed = false;
         for i in 0..self.capture_presets.len() {
             let preset = self.capture_presets[i].clone();
-            ui.horizontal(|ui| {
-                if ui.small_button("âŒ·").on_hover_text("Capture this preset").clicked() {
+            ui.horizontal_wrapped(|ui| {
+                if ui.small_button("⌷").on_hover_text("Capture this preset").clicked() {
                     run_preset = Some(preset.clone());
                 }
-                ui.label(format!("{} ({}Ã—{})", preset.name, preset.width, preset.height));
+                ui.label(format!("{} ({}×{})", preset.name, preset.width, preset.height));
                 let mut hk = preset.hotkey.clone();
                 let changed = ui
                     .add(
@@ -3590,7 +3600,7 @@ impl SnagApp {
                     self.capture_presets[i].hotkey = hk;
                     hotkey_changed = true;
                 }
-                if ui.small_button("Ã—").clicked() {
+                if ui.small_button("×").clicked() {
                     remove_preset = Some(i);
                 }
             });
@@ -3627,7 +3637,7 @@ impl SnagApp {
             if ui.button("Save exact size as preset").clicked() {
                 let (w, h) = (self.capture_exact_w, self.capture_exact_h);
                 self.capture_presets.push(CapturePreset {
-                    name: format!("{w} Ã— {h}"),
+                    name: format!("{w} × {h}"),
                     width: w,
                     height: h,
                     hotkey: String::new(),
@@ -3639,10 +3649,10 @@ impl SnagApp {
         ui.separator();
         ui.label(RichText::new("Scrolling & interval").size(12.0).color(self.palette.subtle));
         let ctx = ui.ctx().clone();
-        if ui.button("Scrolling captureâ€¦").clicked() {
+        if ui.button("Scrolling capture…").clicked() {
             self.start_scrolling_capture(&ctx);
         }
-        if ui.button("Capture a windowâ€¦").clicked() {
+        if ui.button("Capture a window…").clicked() {
             self.window_list = capture::list_windows();
             self.show_window_picker = true;
         }
@@ -3680,7 +3690,7 @@ impl SnagApp {
         ui.label(RichText::new("Step recorder").size(12.0).color(self.palette.subtle));
         if self.recorder.is_some() {
             ui.label(
-                RichText::new(format!("Recordingâ€¦ {} steps. Click anywhere outside this window.", self.step_count))
+                RichText::new(format!("Recording… {} steps. Click anywhere outside this window.", self.step_count))
                     .size(12.0)
                     .color(ACCENT),
             );
@@ -3702,7 +3712,7 @@ impl SnagApp {
         if let Some(rec) = &self.recording {
             ui.label(
                 RichText::new(format!(
-                    "â— Recording {}s â€” Esc or the button stops it.",
+                    "Recording {}s - Esc or the button stops it.",
                     rec.started.elapsed().as_secs()
                 ))
                 .size(12.0)
@@ -3713,25 +3723,25 @@ impl SnagApp {
             }
         } else {
             let ctx = ui.ctx().clone();
-            if ui.button("Record full screenâ€¦").clicked() {
+            if ui.button("Record full screen…").clicked() {
                 let center = ctx.input(|i| i.viewport().outer_rect.map(|r| r.center()));
                 let area = capture::monitor_logical_rect(center, ctx.pixels_per_point());
                 self.begin_recording(area, &ctx);
             }
-            if ui.button("Record areaâ€¦").clicked() {
+            if ui.button("Record area…").clicked() {
                 self.record_after_pick = true;
                 self.start_capture(&ctx);
                 self.status = "Drag to choose the recording area.".into();
             }
         }
-        if ui.button("Trim / combine GIFâ€¦").clicked() {
+        if ui.button("Trim / combine GIF…").clicked() {
             self.open_gif_trim(false);
         }
-        if ui.button("Combine GIFsâ€¦").clicked() {
+        if ui.button("Combine GIFs…").clicked() {
             self.open_gif_trim(true);
         }
         ui.add(egui::Slider::new(&mut self.gif_slide_secs, 0.3..=5.0).text("Slide seconds"));
-        if ui.button("Make GIF from pagesâ€¦").clicked() {
+        if ui.button("Make GIF from pages…").clicked() {
             self.gif_from_pages();
         }
 
@@ -3770,7 +3780,7 @@ impl SnagApp {
                     Some(cam) => match crate::webcam::grab_photo(cam.index) {
                         Ok(img) => {
                             let (w, h) = (img.width(), img.height());
-                            self.push_page(Document::new(img), format!("Webcam {w}Ã—{h}"));
+                            self.push_page(Document::new(img), format!("Webcam {w}×{h}"));
                             self.status = "Webcam photo captured.".into();
                         }
                         Err(e) => self.status = e,
@@ -3786,7 +3796,7 @@ impl SnagApp {
         }
         ui.checkbox(&mut self.mic_enabled, "Record microphone audio");
         if self.last_audio_wav.is_some()
-            && ui.button("Clean last recording's audioâ€¦").clicked()
+            && ui.button("Clean last recording's audio…").clicked()
         {
             if let Some(wav) = self.last_audio_wav.clone() {
                 match crate::audio::clean_file(&wav) {
@@ -3795,16 +3805,16 @@ impl SnagApp {
                 }
             }
         }
-        if ui.button("Transcribe last audio (captions)â€¦").clicked() {
+        if ui.button("Transcribe last audio (captions)…").clicked() {
             self.transcribe_last_audio();
         }
-        if ui.button("Transcribe via cloud AIâ€¦").clicked() {
+        if ui.button("Transcribe via cloud AI…").clicked() {
             self.transcribe_cloud_audio();
         }
-        if ui.button("AI provider settingsâ€¦").clicked() {
+        if ui.button("AI provider settings…").clicked() {
             self.show_settings = true;
         }
-        if ui.button("Chapters from pagesâ€¦").clicked() {
+        if ui.button("Chapters from pages…").clicked() {
             self.chapters_from_pages();
         }
     }
@@ -3814,7 +3824,7 @@ impl SnagApp {
             Ok(rec) => {
                 self.recorder = Some(rec);
                 self.step_count = 0;
-                self.status = "Step recorder on â€” click through your workflow.".into();
+                self.status = "Step recorder on — click through your workflow.".into();
             }
             Err(e) => self.status = e,
         }
@@ -3974,7 +3984,7 @@ impl SnagApp {
         );
         let title = self.pages[self.active_page].title.clone();
         let text = format!(
-            "SnagCraft Â· {} Â· {} Â· {} Â· {}Ã—{}",
+            "SnagCraft · {} · {} · {} · {}×{}",
             date_time_now(),
             title,
             std::env::consts::OS,
@@ -4053,7 +4063,7 @@ impl SnagApp {
                     (y + 11) as i32,
                     PxScale::from(24.0),
                     font,
-                    &format!("Step {} â€” {title}", idx + 1),
+                    &format!("Step {} — {title}", idx + 1),
                 );
             }
             y += heading_h as i64;
@@ -4074,7 +4084,7 @@ impl SnagApp {
         if !self.doc.is_empty() {
             ui.label(
                 RichText::new(format!(
-                    "Now: {} Ã— {} px",
+                    "Now: {} × {} px",
                     self.doc.base.width(),
                     self.doc.base.height()
                 ))
@@ -4082,23 +4092,23 @@ impl SnagApp {
                 .color(self.palette.subtle),
             );
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::DragValue::new(&mut self.resize_w).range(16..=12000));
-            ui.label("Ã—");
+            ui.label("×");
             ui.add(egui::DragValue::new(&mut self.resize_h).range(16..=12000));
             if ui.button("Resize").clicked() {
                 let (w, h) = (self.resize_w, self.resize_h);
                 self.doc.resize_canvas(w, h);
                 self.needs_fit = true;
-                self.status = format!("Resized to {w}Ã—{h}.");
+                self.status = format!("Resized to {w}×{h}.");
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Rotate CCW").clicked() {
                 self.doc.rotate_quarter(false);
                 self.needs_fit = true;
             }
-            if ui.button("Rotate 180Â°").clicked() {
+            if ui.button("Rotate 180°").clicked() {
                 self.doc.rotate_half();
                 self.needs_fit = true;
             }
@@ -4109,7 +4119,7 @@ impl SnagApp {
         });
 
         ui.label(RichText::new("Border").size(12.0).color(self.palette.subtle));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::DragValue::new(&mut self.border_thickness).range(1..=120).prefix("px "));
             ui.add(egui::Slider::new(&mut self.border_alpha, 20..=255).text("opacity"));
             if ui.button("Add border").clicked() {
@@ -4137,7 +4147,7 @@ impl SnagApp {
             self.status = "Background made transparent (undo with Ctrl+Z).".into();
         }
 
-        if ui.button("Batch exportâ€¦").clicked() {
+        if ui.button("Batch export…").clicked() {
             self.show_batch = true;
         }
     }
@@ -4194,7 +4204,7 @@ impl SnagApp {
             .capture
             .as_ref()
             .and_then(|c| c.selection())
-            .map(|r| format!("Selection: {} Ã— {} px", r.width().round(), r.height().round()))
+            .map(|r| format!("Selection: {} × {} px", r.width().round(), r.height().round()))
             .unwrap_or_else(|| "Drag on the screenshot to select a region.".to_string());
         ui.label(RichText::new(size_text).size(12.0).color(self.palette.subtle));
         if self.multiple_areas {
@@ -4227,7 +4237,7 @@ impl SnagApp {
         }
         ui.separator();
         ui.label(
-            RichText::new("Enter applies the selection Â· Esc cancels")
+            RichText::new("Enter applies the selection · Esc cancels")
                 .size(12.0)
                 .color(self.palette.subtle),
         );
@@ -4296,7 +4306,7 @@ impl SnagApp {
         }
         let open_rect =
             Rect::from_center_size(card.center() + Vec2::new(92.0, 26.0), Vec2::new(170.0, 34.0));
-        if ui.put(open_rect, egui::Button::new("Open imageâ€¦")).clicked() {
+        if ui.put(open_rect, egui::Button::new("Open image…")).clicked() {
             self.open_image();
         }
     }
@@ -4452,7 +4462,7 @@ impl SnagApp {
                             .intersect(Rect::from_min_size(Pos2::ZERO, img_size));
                         if r.width() > 8.0 && r.height() > 8.0 {
                             self.move_area = Some(r);
-                            self.status = "Area selected â€” drag inside it to move it.".into();
+                            self.status = "Area selected — drag inside it to move it.".into();
                         }
                     }
                     _ => {}
@@ -4777,7 +4787,7 @@ impl SnagApp {
             painter.text(
                 rs.left_top() + Vec2::new(4.0, -18.0),
                 Align2::LEFT_BOTTOM,
-                format!("{} Ã— {}", r.width().round(), r.height().round()),
+                format!("{} × {}", r.width().round(), r.height().round()),
                 FontId::proportional(12.0),
                 ACCENT,
             );
@@ -4840,7 +4850,7 @@ impl SnagApp {
                         sel.max / ppp,
                     ));
                     self.status =
-                        "Area chosen â€” scroll the content underneath, then press Enter.".into();
+                        "Area chosen — scroll the content underneath, then press Enter.".into();
                 }
                 if let (Some(a), Some(b)) = (sc.drag_start, sc.drag_end) {
                     let sel = view.rect_to_screen(Rect::from_two_pos(a, b));
@@ -4918,7 +4928,7 @@ impl SnagApp {
             painter.text(
                 sel.left_top() + Vec2::new(4.0, -18.0),
                 Align2::LEFT_BOTTOM,
-                format!("{} Ã— {}", er.width().round(), er.height().round()),
+                format!("{} × {}", er.width().round(), er.height().round()),
                 FontId::proportional(12.0),
                 ACCENT,
             );
@@ -4936,7 +4946,7 @@ impl SnagApp {
             painter.text(
                 sel.left_top() + Vec2::new(4.0, -18.0),
                 Align2::LEFT_BOTTOM,
-                format!("{} Ã— {}", (b.x - a.x).abs().round(), (b.y - a.y).abs().round()),
+                format!("{} × {}", (b.x - a.x).abs().round(), (b.y - a.y).abs().round()),
                 FontId::proportional(12.0),
                 ACCENT,
             );
@@ -4944,7 +4954,7 @@ impl SnagApp {
             painter.text(
                 img_rect.center_top() + Vec2::new(0.0, 18.0),
                 Align2::CENTER_TOP,
-                "Drag to select a region Â· Enter captures Â· Esc cancels",
+                "Drag to select a region · Enter captures · Esc cancels",
                 FontId::proportional(14.0),
                 Color32::WHITE,
             );
@@ -5048,7 +5058,7 @@ impl eframe::App for SnagApp {
                 .resizable(true)
                 .default_width(480.0)
                 .show(&ctx, |ui| {
-                    ui.label(format!("{} â€” {} frames, {:.1}s total", trim.name, n, total.as_secs_f32()));
+                    ui.label(format!("{} — {} frames, {:.1}s total", trim.name, n, total.as_secs_f32()));
                     ui.add(egui::Slider::new(&mut trim.start, 0..=n.saturating_sub(1)).text("Start frame"));
                     if trim.end <= trim.start {
                         trim.end = trim.start + 1;
@@ -5070,7 +5080,7 @@ impl eframe::App for SnagApp {
                         ui.image((tex.id(), size * scale));
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("Save trimmed GIFâ€¦").clicked() {
+                        if ui.button("Save trimmed GIF…").clicked() {
                             save_trim = true;
                         }
                         if ui.button("Save frame as image").clicked() {
@@ -5158,7 +5168,7 @@ impl eframe::App for SnagApp {
                 .show(&ctx, |ui| {
                     ui.label(format!("Pages: {}", self.pages.len()));
                     ui.horizontal(|ui| {
-                        if ui.button("Choose folderâ€¦").clicked() {
+                        if ui.button("Choose folder…").clicked() {
                             choose_folder = true;
                         }
                         ui.label(
@@ -5270,7 +5280,7 @@ impl eframe::App for SnagApp {
                             }
                             for (i, w) in self.window_list.iter().enumerate() {
                                 if ui
-                                    .button(format!("{}  ({}Ã—{})", w.title, w.width, w.height))
+                                    .button(format!("{}  ({}×{})", w.title, w.width, w.height))
                                     .clicked()
                                 {
                                     picked = Some(i);
@@ -5301,7 +5311,7 @@ impl eframe::App for SnagApp {
                             .map(|w| w.title.clone())
                             .unwrap_or_else(|| "Window".into());
                         let (w, h) = (img.width(), img.height());
-                        self.push_page(Document::new(img), format!("{title} {w}Ã—{h}"));
+                        self.push_page(Document::new(img), format!("{title} {w}×{h}"));
                         self.status = format!("Captured window: {title}.");
                         self.show_window_picker = false;
                     }
@@ -5335,7 +5345,7 @@ impl eframe::App for SnagApp {
                             .map(|n| format!(" ({n} downloads)"))
                             .unwrap_or_default();
                         self.status = if crate::github::update_available(&tag) {
-                            format!("Update available: {tag}{dl} â€” download it from GitHub Releases.")
+                            format!("Update available: {tag}{dl} — download it from GitHub Releases.")
                         } else {
                             format!("You're up to date (version {}){dl}.", env!("CARGO_PKG_VERSION"))
                         };
@@ -5597,7 +5607,7 @@ fn draw_tool_icon(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color3
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "âœ“",
+                "✓",
                 FontId::proportional(17.0),
                 color,
             );
