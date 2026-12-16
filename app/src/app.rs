@@ -592,6 +592,21 @@ impl SnagApp {
                 requested: false,
             });
             app.seed_demo_pages();
+            // Optional: seed the capture-selection screen for documentation shots.
+            if std::env::var_os("SNAGCRAFT_SHOT_CAPTURE").is_some() {
+                let screen = app.doc.base.clone();
+                let texture = capture::load_capture_texture(&cc.egui_ctx, &screen);
+                app.capture = Some(CaptureState {
+                    screen,
+                    texture,
+                    drag_start: Some(Pos2::new(150.0, 120.0)),
+                    drag_end: Some(Pos2::new(760.0, 470.0)),
+                    cursor: capture::CursorShape::Hide,
+                    cursor_size: 1.0,
+                    extras: Vec::new(),
+                    last_extra: None,
+                });
+            }
         } else if let Some(path) = image {
             let ext = path
                 .extension()
