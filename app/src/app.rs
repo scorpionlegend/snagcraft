@@ -474,6 +474,8 @@ pub struct SnagApp {
     publish_repo: String,
     publish_branch: String,
     show_settings: bool,
+    prefs_tab: usize,
+    update_status: String,
     ai_provider: String,
     ai_model: String,
     ai_endpoint: String,
@@ -606,6 +608,8 @@ impl SnagApp {
             publish_repo: crate::github::DEFAULT_REPO.into(),
             publish_branch: "main".into(),
             show_settings: false,
+            prefs_tab: 0,
+            update_status: String::new(),
             ai_provider: config.ai.provider.clone(),
             ai_model: config.ai.model.clone(),
             ai_endpoint: config.ai.endpoint.clone(),
@@ -640,6 +644,11 @@ impl SnagApp {
                 requested: false,
             });
             app.seed_demo_pages();
+            // Optional: open the Preferences window for documentation shots.
+            if let Some(tab) = std::env::var_os("SNAGCRAFT_SHOT_PREFS") {
+                app.show_settings = true;
+                app.prefs_tab = tab.to_string_lossy().parse().unwrap_or(0);
+            }
             // Optional: seed the capture-selection screen for documentation shots.
             if std::env::var_os("SNAGCRAFT_SHOT_CAPTURE").is_some() {
                 let screen = app.doc.base.clone();
@@ -1363,7 +1372,7 @@ impl SnagApp {
         };
         let Some(s) = self.ai_settings() else {
             self.status =
-                "No cloud AI provider configured. Open Settings, pick a provider and save a key."
+                "No cloud AI provider configured. Open Preferences, pick a provider and save a key."
                     .into();
             return;
         };
@@ -2327,12 +2336,80 @@ impl SnagApp {
             ("abacus", "Abacus AI RouteLLM"),
             ("custom", "Custom (OpenAI-compatible)"),
         ];
-        egui::Window::new("Settings — AI provider")
+        egui::Window::new("Preferences")
             .collapsible(false)
             .resizable(false)
             .default_width(460.0)
             .open(&mut window_open)
             .show(&ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.prefs_tab, 0, "General");
+                    ui.selectable_value(&mut self.prefs_tab, 1, "AI provider");
+                    ui.selectable_value(&mut self.prefs_tab, 2, "Updates");
+                });
+                ui.separator();
+
+                if self.prefs_tab == 0 {
+                    ui.label(RichText::new("Appearance").strong().color(self.palette.text));
+                    let mut chosen: Option<&str> = None;
+                    ui.horizontal(|ui| {
+                        if ui.selectable_label(self.theme_mode == "dark", "Dark").clicked() {
+                            chosen = Some("dark");
+                        }
+                        if ui.selectable_label(self.theme_mode == "light", "Light").clicked() {
+                            chosen = Some("light");
+                        }
+                        if ui.selectable_label(self.theme_mode == "system", "Follow system").clicked() {
+                            chosen = Some("system");
+                        }
+                    });
+                    if let Some(mode) = chosen {
+                        let ctx = ui.ctx().clone();
+                        self.set_theme_mode(mode, &ctx);
+                    }
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Canvas background").strong().color(self.palette.text));
+                    let mut theme_changed = false;
+                    ui.horizontal(|ui| {
+                        theme_changed |= ui
+                            .radio_value(&mut self.canvas_theme, "dark".to_string(), "Dark")
+                            .changed();
+                        theme_changed |= ui
+                            .radio_value(&mut self.canvas_theme, "light".to_string(), "Light")
+                            .changed();
+                        theme_changed |= ui
+                            .radio_value(&mut self.canvas_theme, "checker".to_string(), "Checker")
+                            .changed();
+                    });
+                    if theme_changed {
+                        self.save_config();
+                    }
+                }
+
+                if self.prefs_tab == 2 {
+                    ui.label(RichText::new("Updates").strong().color(self.palette.text));
+                    ui.label(format!("SnagCraft {}", env!("CARGO_PKG_VERSION")));
+                    if ui.button("Check for updates (GitHub)").clicked() {
+                        match crate::github::latest_release_tag(crate::github::DEFAULT_REPO) {
+                            Ok(tag) => {
+                                let dl = crate::github::latest_downloads(crate::github::DEFAULT_REPO)
+                                    .map(|n| format!(" ({n} downloads)"))
+                                    .unwrap_or_default();
+                                self.update_status = if crate::github::update_available(&tag) {
+                                    format!("Update available: {tag}{dl} — download it from GitHub Releases.")
+                                } else {
+                                    format!("You're up to date{}.", dl)
+                                };
+                            }
+                            Err(e) => self.update_status = format!("Update check failed: {e}"),
+                        }
+                    }
+                    if !self.update_status.is_empty() {
+                        ui.label(RichText::new(&self.update_status).size(12.0).color(self.palette.subtle));
+                    }
+                }
+
+                if self.prefs_tab == 1 {
                 ui.label(RichText::new("AI provider (bring your own key)").strong().color(self.palette.text));
                 ui.label(
                     RichText::new("Used for chapter polishing and cloud transcription. Keys are stored in your OS keychain, never in the config file.")
@@ -2471,6 +2548,7 @@ impl SnagApp {
                 ui.add_space(4.0);
                 if ui.button("Test connection").clicked() {
                     do_test = true;
+                }
                 }
             });
         if do_test {
@@ -2949,7 +3027,7 @@ impl SnagApp {
                             self.show_library = true;
                             ui.close();
                         }
-                        if ui.button("Settings…").clicked() {
+                        if ui.button("Preferences…").clicked() {
                             self.show_settings = true;
                             ui.close();
                         }
@@ -4043,6 +4121,7 @@ impl SnagApp {
         }
         if ui.button("AI provider settings…").clicked() {
             self.show_settings = true;
+            self.prefs_tab = 1;
         }
         if ui.button("Chapters from pages…").clicked() {
             self.chapters_from_pages();
@@ -5761,7 +5840,6 @@ impl eframe::App for SnagApp {
         }
 
         if self.show_about {
-            let mut do_check = false;
             egui::Window::new("About SnagCraft")
                 .collapsible(false)
                 .resizable(false)
@@ -5771,25 +5849,7 @@ impl eframe::App for SnagApp {
                     ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                     ui.label("A Snagit-style screenshot and annotation editor.");
                     ui.label(RichText::new("Built from scratch with Rust + egui.").size(12.0).color(self.palette.subtle));
-                    if ui.button("Check for updates (GitHub)").clicked() {
-                        do_check = true;
-                    }
                 });
-            if do_check {
-                match crate::github::latest_release_tag(crate::github::DEFAULT_REPO) {
-                    Ok(tag) => {
-                        let dl = crate::github::latest_downloads(crate::github::DEFAULT_REPO)
-                            .map(|n| format!(" ({n} downloads)"))
-                            .unwrap_or_default();
-                        self.status = if crate::github::update_available(&tag) {
-                            format!("Update available: {tag}{dl} — download it from GitHub Releases.")
-                        } else {
-                            format!("You're up to date (version {}){dl}.", env!("CARGO_PKG_VERSION"))
-                        };
-                    }
-                    Err(e) => self.status = format!("Update check failed: {e}"),
-                }
-            }
         }
     }
 }
