@@ -157,6 +157,15 @@ impl Tool {
         }
     }
 
+    fn short_name(self) -> &'static str {
+        match self {
+            Tool::BoxShape => "Shape",
+            Tool::MoveRegion => "Move",
+            Tool::CutOut => "Cut",
+            _ => self.name(),
+        }
+    }
+
     fn hint(self) -> &'static str {
         match self {
             Tool::Select => "Click an object to select it, drag to move it, drag empty space to pan.",
@@ -3156,29 +3165,30 @@ impl SnagApp {
             });
     }
 
-    fn left_rail(&mut self, ui: &mut Ui) {
-        egui::Panel::left("tools")
-            .resizable(false)
-            .exact_size(58.0)
+    fn tool_strip(&mut self, ui: &mut Ui) {
+        egui::Panel::top("toolstrip")
             .frame(
                 egui::Frame::new()
                     .fill(self.palette.rail)
-                    .inner_margin(Margin::symmetric(8, 8)),
+                    .inner_margin(Margin::symmetric(8, 3)),
             )
             .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("tool-rail-scroll")
+                egui::ScrollArea::horizontal()
+                    .id_salt("tool-strip-scroll")
                     .show(ui, |ui| {
-                        ui.vertical_centered(|ui| {
+                        ui.horizontal(|ui| {
                             for tool in Tool::all() {
-                                if tool_button(ui, tool, self.tool == tool, self.palette).clicked() {
+                                let resp = tool_tab(ui, tool, self.tool == tool, self.palette);
+                                if resp.clicked() {
                                     self.tool = tool;
                                     self.draft = None;
                                     self.crop_pending = None;
                                     self.panning = false;
                                     self.moving = false;
                                 }
-                                ui.add_space(2.0);
+                                if resp.hovered() {
+                                    tool_tip(ui, tool, resp.rect, self.palette);
+                                }
                             }
                         });
                     });
@@ -5083,6 +5093,7 @@ impl eframe::App for SnagApp {
         #[cfg(target_os = "macos")]
         self.poll_mac_menu(&ctx);
         self.top_bar(ui);
+        self.tool_strip(ui);
 
         if self.doc.take_dirty() {
             self.texture_dirty = true;
@@ -5093,7 +5104,6 @@ impl eframe::App for SnagApp {
 
         self.status_bar(ui);
         self.filmstrip(ui);
-        self.left_rail(ui);
         self.properties_panel(ui);
         self.canvas(ui);
 
@@ -5537,19 +5547,19 @@ fn draw_logo(ui: &mut Ui) {
     p.circle_filled(inner.center(), 2.2, Color32::WHITE);
 }
 
-fn tool_button(ui: &mut Ui, tool: Tool, active: bool, palette: ThemePalette) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(42.0, 38.0), Sense::click());
+fn tool_tab(ui: &mut Ui, tool: Tool, active: bool, palette: ThemePalette) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(44.0, 44.0), Sense::click());
     let painter = ui.painter();
     if active {
-        painter.rect_filled(rect, CornerRadius::same(6), palette.accent_soft);
+        painter.rect_filled(rect, CornerRadius::same(5), palette.accent_soft);
         painter.rect_stroke(
             rect,
-            CornerRadius::same(6),
+            CornerRadius::same(5),
             Stroke::new(1.0, ACCENT),
             StrokeKind::Inside,
         );
     } else if resp.hovered() {
-        painter.rect_filled(rect, CornerRadius::same(6), palette.hover);
+        painter.rect_filled(rect, CornerRadius::same(5), palette.hover);
     }
     let icon_color = if active {
         ACCENT
@@ -5560,11 +5570,252 @@ fn tool_button(ui: &mut Ui, tool: Tool, active: bool, palette: ThemePalette) -> 
     };
     draw_tool_icon(
         painter,
-        Rect::from_center_size(rect.center(), Vec2::new(20.0, 18.0)),
+        Rect::from_center_size(rect.center() - Vec2::new(0.0, 7.0), Vec2::new(18.0, 16.0)),
         tool,
         icon_color,
     );
-    resp.on_hover_text(format!("{}\n{}", tool.name(), tool.hint()))
+    painter.text(
+        rect.center_bottom() - Vec2::new(0.0, 6.0),
+        Align2::CENTER_CENTER,
+        tool.short_name(),
+        FontId::proportional(9.0),
+        icon_color,
+    );
+    resp
+}
+
+/// Animated tool tip shown below a hovered tool tab.
+fn tool_tip(ui: &mut Ui, tool: Tool, anchor: Rect, palette: ThemePalette) {
+    let now = ui.input(|i| i.time);
+    // Track hover start per tool; reset when the pointer left for a while.
+    let state_id = egui::Id::unique(("tool-tip-state", tool.name()));
+    let (since, _last) = ui.ctx().data_mut(|d| {
+        let v = d.get_temp_mut_or_insert_with(state_id, || (now, now));
+        if now - v.1 > 0.15 {
+            *v = (now, now);
+        } else {
+            v.1 = now;
+        }
+        *v
+    });
+    if now - since < 0.30 {
+        return;
+    }
+    ui.ctx().request_repaint();
+
+    let width = 240.0;
+    let screen = ui.ctx().content_rect();
+    let x = (anchor.center().x - width / 2.0)
+        .clamp(screen.left() + 6.0, (screen.right() - width - 6.0).max(screen.left() + 6.0));
+    let pos = Pos2::new(x, anchor.bottom() + 6.0);
+
+    egui::Area::new(egui::Id::unique(("tool-tip", tool.name())))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(pos)
+        .interactable(false)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(palette.panel)
+                .stroke(Stroke::new(1.0, palette.border))
+                .corner_radius(CornerRadius::same(8))
+                .show(ui, |ui| {
+                    ui.set_width(width);
+                    let (preview, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 116.0),
+                        Sense::hover(),
+                    );
+                    draw_tool_demo(ui.painter(), preview, tool, now as f32);
+                    egui::Frame::new()
+                        .inner_margin(Margin::symmetric(10, 8))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(tool.name())
+                                    .strong()
+                                    .size(15.0)
+                                    .color(palette.text),
+                            );
+                            ui.add_space(3.0);
+                            ui.label(
+                                RichText::new(tool.hint()).size(12.0).color(palette.subtle),
+                            );
+                        });
+                });
+        });
+}
+
+fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// A small animated demonstration of what `tool` does.
+fn draw_tool_demo(painter: &egui::Painter, rect: Rect, tool: Tool, time: f32) {
+    let bg = Color32::from_rgb(0xa6, 0x8f, 0xd8);
+    painter.rect_filled(
+        rect,
+        CornerRadius {
+            nw: 8,
+            ne: 8,
+            sw: 0,
+            se: 0,
+        },
+        bg,
+    );
+    // Ghost icon behind the animation.
+    draw_tool_icon(
+        painter,
+        Rect::from_center_size(rect.center() + Vec2::new(0.0, -2.0), Vec2::splat(46.0)),
+        tool,
+        Color32::from_white_alpha(70),
+    );
+
+    let white = Color32::WHITE;
+    let cycle = 2.8;
+    let p = (time % cycle) / cycle;
+    let travel = ease_in_out((p / 0.55).min(1.0));
+    let start = rect.left_top() + rect.size() * Vec2::new(0.20, 0.28);
+    let end = rect.left_top() + rect.size() * Vec2::new(0.74, 0.66);
+    let cursor = start + (end - start) * travel;
+    let draft = Rect::from_two_pos(start, cursor);
+
+    match tool {
+        Tool::Pen | Tool::Lasso => {
+            let mut pts = Vec::new();
+            let n = 48;
+            for i in 0..=n {
+                let t = i as f32 / n as f32;
+                if t > travel {
+                    break;
+                }
+                pts.push(start + (end - start) * t + Vec2::new(0.0, (t * 10.0).sin() * 10.0));
+            }
+            if pts.len() >= 2 {
+                painter.add(Shape::line(pts, Stroke::new(2.5, white)));
+            }
+            if travel >= 1.0 {
+                let phase = ((p - 0.55) / 0.45).clamp(0.0, 1.0);
+                painter.circle_stroke(
+                    end,
+                    3.0 + phase * 14.0,
+                    Stroke::new(2.0, Color32::from_white_alpha((180.0 * (1.0 - phase)) as u8)),
+                );
+            }
+        }
+        Tool::Text | Tool::Step | Tool::Stamp => {
+            if travel >= 1.0 {
+                let phase = ((p - 0.55) / 0.45).clamp(0.0, 1.0);
+                painter.circle_stroke(
+                    end,
+                    4.0 + phase * 18.0,
+                    Stroke::new(2.0, Color32::from_white_alpha((200.0 * (1.0 - phase)) as u8)),
+                );
+                let badge = Rect::from_center_size(end + Vec2::new(16.0, -18.0), Vec2::splat(18.0));
+                painter.rect_filled(badge, CornerRadius::same(3), white);
+                draw_tool_icon(painter, badge.shrink(3.0), tool, bg);
+            }
+        }
+        Tool::Blur => {
+            painter.rect_stroke(draft, CornerRadius::ZERO, Stroke::new(1.5, white), StrokeKind::Inside);
+            for y in 0..3 {
+                for x in 0..3 {
+                    let c = Pos2::new(
+                        draft.min.x + draft.width() * (x as f32 + 0.5) / 3.0,
+                        draft.min.y + draft.height() * (y as f32 + 0.5) / 3.0,
+                    );
+                    if draft.contains(c) {
+                        painter.rect_filled(
+                            Rect::from_center_size(c, Vec2::splat(8.0)),
+                            CornerRadius::same(2),
+                            Color32::from_white_alpha(120),
+                        );
+                    }
+                }
+            }
+        }
+        Tool::MoveRegion => {
+            let base = Rect::from_two_pos(start, end);
+            painter.rect_stroke(
+                base,
+                CornerRadius::ZERO,
+                Stroke::new(1.5, Color32::from_white_alpha(120)),
+                StrokeKind::Inside,
+            );
+            let moved = base.translate(Vec2::new(travel * 20.0, travel * 12.0));
+            painter.rect_filled(moved, CornerRadius::ZERO, Color32::from_white_alpha(50));
+            painter.rect_stroke(moved, CornerRadius::ZERO, Stroke::new(1.5, white), StrokeKind::Inside);
+        }
+        Tool::Select => {
+            let path = [
+                draft.left_top(),
+                draft.right_top(),
+                draft.right_bottom(),
+                draft.left_bottom(),
+                draft.left_top(),
+            ];
+            painter.extend(Shape::dashed_line(&path, Stroke::new(1.5, white), 6.0, 4.0));
+        }
+        Tool::Arrow => {
+            if start.distance(cursor) > 4.0 {
+                painter.arrow(start, cursor - start, Stroke::new(2.0, white));
+            }
+        }
+        Tool::Line => {
+            painter.line_segment([start, cursor], Stroke::new(2.0, white));
+        }
+        Tool::Highlight => {
+            painter.line_segment([start, cursor], Stroke::new(9.0, white.gamma_multiply(0.6)));
+        }
+        Tool::Ellipse => {
+            painter.add(Shape::ellipse_stroke(
+                draft.center(),
+                draft.size() / 2.0,
+                Stroke::new(2.0, white),
+            ));
+        }
+        Tool::Magnify => {
+            painter.rect_stroke(draft, CornerRadius::ZERO, Stroke::new(1.5, white), StrokeKind::Inside);
+            let lens = Pos2::new(draft.max.x + 6.0, draft.center().y);
+            painter.circle_stroke(lens, 13.0, Stroke::new(2.0, white));
+            painter.line_segment(
+                [lens + Vec2::new(9.0, 9.0), lens + Vec2::new(17.0, 17.0)],
+                Stroke::new(2.5, white),
+            );
+        }
+        _ => {
+            painter.rect_stroke(draft, CornerRadius::ZERO, Stroke::new(2.0, white), StrokeKind::Inside);
+            for c in [
+                draft.left_top(),
+                draft.right_top(),
+                draft.left_bottom(),
+                draft.right_bottom(),
+            ] {
+                painter.rect_filled(
+                    Rect::from_center_size(c, Vec2::splat(5.0)),
+                    CornerRadius::same(1),
+                    white,
+                );
+            }
+        }
+    }
+
+    draw_cursor_arrow(painter, cursor, Color32::from_rgb(0x1c, 0x1d, 0x20));
+}
+
+fn draw_cursor_arrow(painter: &egui::Painter, p: Pos2, fill: Color32) {
+    let pts = vec![
+        p,
+        p + Vec2::new(0.0, 15.0),
+        p + Vec2::new(4.2, 11.2),
+        p + Vec2::new(7.3, 17.6),
+        p + Vec2::new(10.0, 16.4),
+        p + Vec2::new(7.0, 10.2),
+        p + Vec2::new(12.3, 9.8),
+    ];
+    painter.add(Shape::convex_polygon(
+        pts,
+        fill,
+        Stroke::new(1.2, Color32::WHITE),
+    ));
 }
 
 fn draw_tool_icon(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color32) {
