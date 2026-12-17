@@ -136,7 +136,7 @@ impl Tool {
 
     fn name(self) -> &'static str {
         match self {
-            Tool::Select => "Select",
+            Tool::Select => "Selection",
             Tool::Crop => "Crop",
             Tool::Arrow => "Arrow",
             Tool::Line => "Line",
@@ -168,7 +168,7 @@ impl Tool {
 
     fn hint(self) -> &'static str {
         match self {
-            Tool::Select => "Click an object to select it, drag to move it, drag empty space to pan.",
+            Tool::Select => "Drag to select part of the image, then move it, cut it, or copy it. Alt-drag pans.",
             Tool::Crop => "Drag over the image to choose the crop area, then press Enter.",
             Tool::Arrow => "Drag to draw an arrow.",
             Tool::Line => "Drag to draw a line.",
@@ -230,6 +230,24 @@ enum Draft {
     Crop { start: Pos2, current: Pos2 },
     Blur { start: Pos2, current: Pos2 },
     Lasso { points: Vec<Pos2> },
+    SelRect { start: Pos2, current: Pos2 },
+    SelFree { points: Vec<Pos2> },
+}
+
+/// Shape used by the Selection tool.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelShape {
+    Rect,
+    Ellipse,
+    Polygon,
+    Freehand,
+}
+
+/// A closed pixel selection on the canvas (image coordinates).
+#[derive(Clone)]
+struct SelRegion {
+    points: Vec<Pos2>,
+    bounds: Rect,
 }
 
 /// One saved capture preset: a name and a fixed capture size.
@@ -374,6 +392,14 @@ pub struct SnagApp {
     draft: Option<Draft>,
     moving: bool,
     panning: bool,
+    sel_shape: SelShape,
+    snap_to_object: bool,
+    sel_autofill: bool,
+    sel_region: Option<SelRegion>,
+    poly_points: Vec<Pos2>,
+    sel_moving: bool,
+    sel_move_from: Option<Pos2>,
+    sel_move_to: Option<Pos2>,
     step_next: u32,
     file_path: Option<PathBuf>,
     status: String,
@@ -515,6 +541,14 @@ impl SnagApp {
             draft: None,
             moving: false,
             panning: false,
+            sel_shape: SelShape::Rect,
+            snap_to_object: true,
+            sel_autofill: false,
+            sel_region: None,
+            poly_points: Vec::new(),
+            sel_moving: false,
+            sel_move_from: None,
+            sel_move_to: None,
             step_next: 1,
             file_path: None,
             status: "Capture your screen or open an image to get started.".into(),
@@ -798,6 +832,8 @@ impl SnagApp {
         self.step_next = 1;
         self.crop_pending = None;
         self.draft = None;
+        self.sel_region = None;
+        self.poly_points.clear();
         self.resize_w = self.doc.base.width();
         self.resize_h = self.doc.base.height();
         self.magnify_cache = None;
@@ -815,6 +851,8 @@ impl SnagApp {
         self.needs_fit = true;
         self.crop_pending = None;
         self.draft = None;
+        self.sel_region = None;
+        self.poly_points.clear();
         self.move_area = None;
         self.move_from = None;
         self.move_to = None;
@@ -2773,7 +2811,7 @@ impl SnagApp {
         if self.check_hotkeys(ctx) {
             return;
         }
-        let (undo, redo, delete, copy, save, print, open, paste, close_page, esc, enter) = ctx.input(|i| {
+        let (undo, redo, delete, copy, cut, save, print, open, paste, close_page, esc, enter) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             let z = i.key_pressed(egui::Key::Z);
             (
@@ -2781,6 +2819,7 @@ impl SnagApp {
                 cmd && (i.key_pressed(egui::Key::Y) || (z && i.modifiers.shift)),
                 i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
                 cmd && i.key_pressed(egui::Key::C),
+                cmd && i.key_pressed(egui::Key::X),
                 cmd && i.key_pressed(egui::Key::S),
                 cmd && i.key_pressed(egui::Key::P),
                 cmd && i.key_pressed(egui::Key::O),
@@ -2797,7 +2836,16 @@ impl SnagApp {
             self.doc.redo();
         }
         if copy {
-            self.copy_image();
+            if self.sel_region.is_some() {
+                self.copy_selection();
+            } else {
+                self.copy_image();
+            }
+        }
+        if cut && self.sel_region.is_some() {
+            if self.copy_selection() {
+                self.cut_selection();
+            }
         }
         if paste {
             self.paste_image();
@@ -2818,7 +2866,11 @@ impl SnagApp {
             }
         }
         if delete {
-            self.doc.remove_selected();
+            if self.sel_region.is_some() {
+                self.cut_selection();
+            } else {
+                self.doc.remove_selected();
+            }
         }
         if esc {
             if self.recording.is_some() {
@@ -2826,6 +2878,8 @@ impl SnagApp {
             }
             self.draft = None;
             self.crop_pending = None;
+            self.poly_points.clear();
+            self.sel_region = None;
             if self.scrolling.is_some() {
                 self.scrolling = None;
                 if let Some(sc) = self.scrolling.as_ref() {
@@ -3231,9 +3285,9 @@ impl SnagApp {
                 });
                 ui.separator();
 
+                self.tool_options(ui);
                 self.style_section(ui);
                 self.selection_section(ui);
-                self.tool_options(ui);
                 self.capture_settings_section(ui);
                 self.image_edit_section(ui);
 
@@ -3584,12 +3638,134 @@ impl SnagApp {
                 .size(12.0)
                 .color(self.palette.subtle),
         );
-        if self.tool == Tool::Select && !self.doc.selected.is_empty() {
+        if self.tool == Tool::Select {
+            self.selection_tool_options(ui);
+        }
+    }
+
+    fn selection_tool_options(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            for shape in [
+                SelShape::Rect,
+                SelShape::Ellipse,
+                SelShape::Polygon,
+                SelShape::Freehand,
+            ] {
+                let active = self.sel_shape == shape;
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(30.0, 26.0), Sense::click());
+                let painter = ui.painter();
+                if active {
+                    painter.rect_filled(rect, CornerRadius::same(4), self.palette.accent_soft);
+                    painter.rect_stroke(
+                        rect,
+                        CornerRadius::same(4),
+                        Stroke::new(1.0, ACCENT),
+                        StrokeKind::Inside,
+                    );
+                } else if resp.hovered() {
+                    painter.rect_filled(rect, CornerRadius::same(4), self.palette.hover);
+                }
+                draw_sel_shape_icon(
+                    painter,
+                    rect,
+                    shape,
+                    if active { ACCENT } else { self.palette.subtle },
+                );
+                if resp.clicked() {
+                    self.sel_shape = shape;
+                    self.poly_points.clear();
+                }
+            }
+        });
+        ui.checkbox(&mut self.snap_to_object, "Snap to Object");
+        ui.label(
+            RichText::new("Background Fill")
+                .size(12.0)
+                .color(self.palette.subtle),
+        );
+        ui.horizontal(|ui| {
+            if ui.selectable_label(!self.sel_autofill, "Transparent").clicked() {
+                self.sel_autofill = false;
+            }
+            if ui.selectable_label(self.sel_autofill, "Auto-Fill").clicked() {
+                self.sel_autofill = true;
+            }
+        });
+        if let Some(region) = self.sel_region.clone() {
+            ui.add_space(4.0);
             ui.label(
-                RichText::new("Tip: drag the object to move it, or empty space to pan.")
-                    .size(12.0)
-                    .color(self.palette.subtle),
+                RichText::new(format!(
+                    "Selection: {} × {} px",
+                    region.bounds.width().round() as i32,
+                    region.bounds.height().round() as i32
+                ))
+                .size(12.0)
+                .color(self.palette.text),
             );
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Cut").clicked() {
+                    if self.copy_selection() {
+                        self.cut_selection();
+                    }
+                }
+                if ui.button("Copy").clicked() {
+                    self.copy_selection();
+                }
+                if ui.button("Delete").clicked() {
+                    self.cut_selection();
+                }
+                if ui.button("Deselect").clicked() {
+                    self.sel_region = None;
+                }
+            });
+        }
+        ui.separator();
+    }
+
+    fn cut_selection(&mut self) {
+        let Some(region) = self.sel_region.clone() else {
+            return;
+        };
+        let poly: Vec<(f32, f32)> = region.points.iter().map(|p| (p.x, p.y)).collect();
+        if self.doc.clear_region(&poly, region.bounds, self.sel_autofill) {
+            self.sel_region = None;
+            self.status = "Selection deleted.".into();
+        }
+    }
+
+    /// Put the selected pixels on the clipboard.
+    fn copy_selection(&mut self) -> bool {
+        let Some(region) = self.sel_region.clone() else {
+            return false;
+        };
+        let poly: Vec<(f32, f32)> = region.points.iter().map(|p| (p.x, p.y)).collect();
+        let Some(patch) = self.doc.region_patch(&poly, region.bounds) else {
+            return false;
+        };
+        let (w, h) = patch.dimensions();
+        match arboard::Clipboard::new() {
+            Ok(mut cb) => {
+                let data = arboard::ImageData {
+                    width: w as usize,
+                    height: h as usize,
+                    bytes: std::borrow::Cow::Owned(patch.into_raw()),
+                };
+                match cb.set_image(data) {
+                    Ok(_) => {
+                        self.status = "Selection copied to clipboard.".into();
+                        true
+                    }
+                    Err(e) => {
+                        self.status = format!("Copy failed: {e}");
+                        false
+                    }
+                }
+            }
+            Err(e) => {
+                self.status = format!("Clipboard unavailable: {e}");
+                false
+            }
         }
     }
 
@@ -4438,18 +4614,37 @@ impl SnagApp {
         {
             match self.tool {
                 Tool::Select => {
-                    let hit = self.doc.hit(p, view.len_to_image(8.0));
-                    if let Some(i) = hit {
-                        // Keep the whole selection if the drag starts on an
-                        // already-selected item (so multi-selection can be moved).
+                    let alt = ui.input(|i| i.modifiers.alt);
+                    self.moving = false;
+                    self.panning = false;
+                    if alt {
+                        self.panning = true;
+                    } else if let Some(region) = &self.sel_region
+                        && region.bounds.contains(p)
+                    {
+                        self.sel_moving = true;
+                        self.sel_move_from = Some(p);
+                        self.sel_move_to = Some(p);
+                    } else if self.snap_to_object
+                        && let Some(i) = self.doc.hit(p, view.len_to_image(8.0))
+                    {
+                        // Snap to Object: grab the annotation instead of pixels.
                         if !self.doc.selected.contains(&i) {
                             self.doc.selected = vec![i];
                             self.doc.push_undo();
                         }
                         self.moving = true;
                     } else {
-                        self.moving = false;
-                        self.panning = true;
+                        self.sel_region = None;
+                        match self.sel_shape {
+                            SelShape::Rect | SelShape::Ellipse => {
+                                self.draft = Some(Draft::SelRect { start: p, current: p })
+                            }
+                            SelShape::Freehand => {
+                                self.draft = Some(Draft::SelFree { points: vec![p] })
+                            }
+                            SelShape::Polygon => {}
+                        }
                     }
                 }
                 Tool::Crop => self.draft = Some(Draft::Crop { start: p, current: p }),
@@ -4498,6 +4693,15 @@ impl SnagApp {
                             points.push(p);
                         }
                     }
+                    Some(Draft::SelRect { current, .. }) => *current = p,
+                    Some(Draft::SelFree { points }) => {
+                        if points
+                            .last()
+                            .is_none_or(|l| l.distance(p) > view.len_to_image(2.5))
+                        {
+                            points.push(p);
+                        }
+                    }
                     None => {}
                 }
                 if self.moving
@@ -4515,6 +4719,9 @@ impl SnagApp {
                 }
                 if self.move_from.is_some() {
                     self.move_to = Some(p);
+                }
+                if self.sel_moving {
+                    self.sel_move_to = Some(p);
                 }
             }
         }
@@ -4574,6 +4781,37 @@ impl SnagApp {
                         } else {
                             self.doc.selected = idxs.clone();
                             self.status = format!("Lasso: {} item(s) selected.", idxs.len()).into();
+                        }
+                    }
+                }
+                Some(Draft::SelRect { start, current }) => {
+                    let r = Rect::from_two_pos(start, current)
+                        .intersect(Rect::from_min_size(Pos2::ZERO, img_size));
+                    if r.width() > 3.0 && r.height() > 3.0 {
+                        let pts = match self.sel_shape {
+                            SelShape::Ellipse => sel_ellipse_points(r, 48),
+                            _ => vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()],
+                        };
+                        self.sel_region = Some(SelRegion { points: pts, bounds: r });
+                        self.status = format!(
+                            "Selection: {} × {} px",
+                            r.width().round() as i32,
+                            r.height().round() as i32
+                        )
+                        .into();
+                    }
+                }
+                Some(Draft::SelFree { points }) => {
+                    if points.len() >= 3 {
+                        let bounds = points_bounds(&points);
+                        if bounds.width() > 3.0 && bounds.height() > 3.0 {
+                            self.sel_region = Some(SelRegion { points, bounds });
+                            self.status = format!(
+                                "Selection: {} × {} px",
+                                bounds.width().round() as i32,
+                                bounds.height().round() as i32
+                            )
+                            .into();
                         }
                     }
                 }
@@ -4649,6 +4887,32 @@ impl SnagApp {
             {
                 self.magnify_cache = None;
             }
+            if self.sel_moving {
+                if let (Some(region), Some(from), Some(to)) =
+                    (self.sel_region.clone(), self.sel_move_from, self.sel_move_to)
+                {
+                    let offset = to - from;
+                    if offset.length() > 2.0 {
+                        let poly: Vec<(f32, f32)> =
+                            region.points.iter().map(|p| (p.x, p.y)).collect();
+                        if self
+                            .doc
+                            .move_region_masked(&poly, region.bounds, offset, self.sel_autofill)
+                        {
+                            let points: Vec<Pos2> =
+                                region.points.iter().map(|p| *p + offset).collect();
+                            self.sel_region = Some(SelRegion {
+                                points,
+                                bounds: region.bounds.translate(offset),
+                            });
+                            self.status = "Selection moved.".into();
+                        }
+                    }
+                }
+                self.sel_moving = false;
+                self.sel_move_from = None;
+                self.sel_move_to = None;
+            }
             self.moving = false;
             self.panning = false;
             }
@@ -4690,8 +4954,32 @@ impl SnagApp {
                     self.doc.selected = vec![self.doc.annotations.len() - 1];
                 }
                 Tool::Select => {
-                    let hit = self.doc.hit(p, view.len_to_image(6.0));
-                    self.doc.selected = hit.into_iter().collect();
+                    if self.sel_shape == SelShape::Polygon {
+                        if response.double_clicked() {
+                            if self.poly_points.len() >= 3 {
+                                let bounds = points_bounds(&self.poly_points);
+                                self.sel_region = Some(SelRegion {
+                                    points: self.poly_points.clone(),
+                                    bounds,
+                                });
+                                self.status = format!(
+                                    "Selection: {} × {} px",
+                                    bounds.width().round() as i32,
+                                    bounds.height().round() as i32
+                                )
+                                .into();
+                            }
+                            self.poly_points.clear();
+                        } else {
+                            self.poly_points.push(p);
+                        }
+                    } else {
+                        let hit = self.doc.hit(p, view.len_to_image(6.0));
+                        self.doc.selected = hit.into_iter().collect();
+                        if hit.is_none() {
+                            self.sel_region = None;
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -4699,6 +4987,7 @@ impl SnagApp {
 
         if response.double_clicked()
             && let Some(p) = pointer_img
+            && !(self.tool == Tool::Select && self.sel_shape == SelShape::Polygon)
         {
             let hit = self.doc.hit(p, view.len_to_image(6.0));
             self.doc.selected = hit.into_iter().collect();
@@ -4838,6 +5127,22 @@ impl SnagApp {
                     ));
                 }
             }
+            Some(Draft::SelRect { start, current }) => {
+                let r = view.rect_to_screen(Rect::from_two_pos(*start, *current));
+                match self.sel_shape {
+                    SelShape::Ellipse => {
+                        let pts: Vec<Pos2> = sel_ellipse_points(r, 48);
+                        painter.extend(Shape::dashed_line(&pts, Stroke::new(1.5, ACCENT), 6.0, 4.0));
+                    }
+                    _ => dashed_rect(&painter, r),
+                }
+            }
+            Some(Draft::SelFree { points }) => {
+                if points.len() >= 2 {
+                    let pts: Vec<Pos2> = points.iter().map(|p| view.to_screen(*p)).collect();
+                    painter.add(Shape::line(pts, Stroke::new(1.5, ACCENT)));
+                }
+            }
             Some(Draft::Crop { start, current }) | Some(Draft::Blur { start, current }) => {
                 let r = view.rect_to_screen(Rect::from_two_pos(*start, *current));
                 dim_outside(&painter, canvas, r);
@@ -4849,6 +5154,39 @@ impl SnagApp {
                 );
             }
             None => {}
+        }
+
+        if let Some(region) = &self.sel_region {
+            let mut pts: Vec<Pos2> = region.points.iter().map(|p| view.to_screen(*p)).collect();
+            if pts.len() >= 3 {
+                pts.push(pts[0]);
+                painter.extend(Shape::dashed_line(&pts, Stroke::new(1.5, ACCENT), 6.0, 4.0));
+            }
+            if self.sel_moving
+                && let (Some(from), Some(to)) = (self.sel_move_from, self.sel_move_to)
+            {
+                let off = to - from;
+                let mut ghost: Vec<Pos2> =
+                    region.points.iter().map(|p| view.to_screen(*p + off)).collect();
+                if ghost.len() >= 3 {
+                    ghost.push(ghost[0]);
+                    painter.extend(Shape::dashed_line(
+                        &ghost,
+                        Stroke::new(1.5, Color32::from_rgba_unmultiplied(242, 123, 27, 200)),
+                        6.0,
+                        4.0,
+                    ));
+                }
+            }
+        }
+        if self.tool == Tool::Select && !self.poly_points.is_empty() {
+            let pts: Vec<Pos2> = self.poly_points.iter().map(|p| view.to_screen(*p)).collect();
+            if pts.len() >= 2 {
+                painter.add(Shape::line(pts.clone(), Stroke::new(1.5, ACCENT)));
+            }
+            for p in &pts {
+                painter.circle_filled(*p, 3.0, ACCENT);
+            }
         }
 
         if self.tool == Tool::MoveRegion
@@ -5548,7 +5886,7 @@ fn draw_logo(ui: &mut Ui) {
 }
 
 fn tool_tab(ui: &mut Ui, tool: Tool, active: bool, palette: ThemePalette) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(44.0, 44.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(56.0, 44.0), Sense::click());
     let painter = ui.painter();
     if active {
         painter.rect_filled(rect, CornerRadius::same(5), palette.accent_soft);
@@ -5822,17 +6160,15 @@ fn draw_tool_icon(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color3
     let stroke = Stroke::new(1.6, color);
     match tool {
         Tool::Select => {
-            let o = rect.left_top();
-            let pts = vec![
-                o + Vec2::new(2.0, 0.0),
-                o + Vec2::new(2.0, 14.0),
-                o + Vec2::new(6.0, 10.5),
-                o + Vec2::new(9.0, 16.0),
-                o + Vec2::new(11.5, 14.8),
-                o + Vec2::new(8.6, 9.4),
-                o + Vec2::new(13.5, 9.0),
+            let r = rect.shrink(2.0);
+            let path = [
+                r.left_top(),
+                r.right_top(),
+                r.right_bottom(),
+                r.left_bottom(),
+                r.left_top(),
             ];
-            painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+            painter.extend(Shape::dashed_line(&path, stroke, 3.5, 2.5));
         }
         Tool::Crop => {
             let r = rect.shrink(2.0);
@@ -5980,6 +6316,88 @@ fn draw_tool_icon(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color3
             let c = rect.center();
             painter.circle_stroke(c, 5.0, stroke);
             painter.line_segment([c - Vec2::new(5.0, 0.0), c + Vec2::new(6.0, 2.0)], stroke);
+        }
+    }
+}
+
+fn sel_ellipse_points(r: Rect, n: usize) -> Vec<Pos2> {
+    let c = r.center();
+    let rad = r.size() / 2.0;
+    (0..n)
+        .map(|i| {
+            let t = i as f32 / n as f32 * std::f32::consts::TAU;
+            c + Vec2::new(rad.x * t.cos(), rad.y * t.sin())
+        })
+        .collect()
+}
+
+fn points_bounds(points: &[Pos2]) -> Rect {
+    let mut min = points[0];
+    let mut max = points[0];
+    for p in points {
+        min.x = min.x.min(p.x);
+        min.y = min.y.min(p.y);
+        max.x = max.x.max(p.x);
+        max.y = max.y.max(p.y);
+    }
+    Rect::from_min_max(min, max)
+}
+
+fn dashed_rect(painter: &egui::Painter, r: Rect) {
+    let path = [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+        r.left_top(),
+    ];
+    painter.extend(Shape::dashed_line(&path, Stroke::new(1.5, ACCENT), 6.0, 4.0));
+}
+
+/// Small dashed icon used by the Selection shape buttons.
+fn draw_sel_shape_icon(painter: &egui::Painter, rect: Rect, shape: SelShape, color: Color32) {
+    let stroke = Stroke::new(1.3, color);
+    let r = rect.shrink(7.0);
+    match shape {
+        SelShape::Rect => {
+            let path = [
+                r.left_top(),
+                r.right_top(),
+                r.right_bottom(),
+                r.left_bottom(),
+                r.left_top(),
+            ];
+            painter.extend(Shape::dashed_line(&path, stroke, 2.5, 2.0));
+        }
+        SelShape::Ellipse => {
+            let pts = sel_ellipse_points(r, 40);
+            painter.extend(Shape::dashed_line(&pts, stroke, 2.5, 2.0));
+        }
+        SelShape::Polygon => {
+            let pts = vec![
+                r.left_top() + Vec2::new(3.0, 0.0),
+                r.right_top() + Vec2::new(-1.0, 4.0),
+                r.right_bottom() + Vec2::new(-3.0, -2.0),
+                Pos2::new(r.center().x, r.bottom()),
+                r.left_bottom() + Vec2::new(1.0, -3.0),
+                r.left_top() + Vec2::new(3.0, 0.0),
+            ];
+            painter.extend(Shape::dashed_line(&pts, stroke, 2.5, 2.0));
+        }
+        SelShape::Freehand => {
+            let mut pts = Vec::new();
+            for i in 0..=24 {
+                let t = i as f32 / 24.0 * std::f32::consts::TAU;
+                let wobble = 0.82 + 0.18 * (t * 3.0).sin();
+                pts.push(
+                    r.center()
+                        + Vec2::new(
+                            r.width() / 2.0 * t.cos() * wobble,
+                            r.height() / 2.0 * t.sin() * wobble,
+                        ),
+                );
+            }
+            painter.add(Shape::line(pts, stroke));
         }
     }
 }

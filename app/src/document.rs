@@ -305,6 +305,134 @@ impl Document {
         true
     }
 
+    /// Average colour of the 1px ring just outside `(x, y, w, h)`.
+    fn border_average(&self, x: u32, y: u32, w: u32, h: u32) -> image::Rgba<u8> {
+        let mut sum = [0u64; 3];
+        let mut count = 0u64;
+        let mut sample = |px: i32, py: i32| {
+            if px >= 0
+                && py >= 0
+                && px < self.base.width() as i32
+                && py < self.base.height() as i32
+            {
+                let p = self.base.get_pixel(px as u32, py as u32).0;
+                sum[0] += p[0] as u64;
+                sum[1] += p[1] as u64;
+                sum[2] += p[2] as u64;
+                count += 1;
+            }
+        };
+        for dx in 0..w as i32 {
+            sample(x as i32 + dx, y as i32 - 1);
+            sample(x as i32 + dx, y as i32 + h as i32);
+        }
+        for dy in 0..h as i32 {
+            sample(x as i32 - 1, y as i32 + dy);
+            sample(x as i32 + w as i32, y as i32 + dy);
+        }
+        if count > 0 {
+            image::Rgba([
+                (sum[0] / count) as u8,
+                (sum[1] / count) as u8,
+                (sum[2] / count) as u8,
+                255,
+            ])
+        } else {
+            image::Rgba([255, 255, 255, 255])
+        }
+    }
+
+    /// Clear the pixels inside `poly` (image coords), either to transparent or
+    /// to the average of the surrounding colour. Undoable.
+    pub fn clear_region(&mut self, poly: &[(f32, f32)], bounds: Rect, autofill: bool) -> bool {
+        let (x, y, w, h) = self.clamp_rect(bounds);
+        if w < 2 || h < 2 || poly.len() < 3 {
+            return false;
+        }
+        self.push_undo();
+        let fill = if autofill {
+            self.border_average(x, y, w, h)
+        } else {
+            image::Rgba([0, 0, 0, 0])
+        };
+        for py in y..y + h {
+            for px in x..x + w {
+                if point_in_polygon((px as f32 + 0.5, py as f32 + 0.5), poly) {
+                    self.base.put_pixel(px, py, fill);
+                }
+            }
+        }
+        self.dirty = true;
+        true
+    }
+
+    /// Move the pixels inside `poly` by `offset`; the vacated area is filled
+    /// with the surrounding colour (or transparent). Undoable.
+    pub fn move_region_masked(
+        &mut self,
+        poly: &[(f32, f32)],
+        bounds: Rect,
+        offset: Vec2,
+        autofill: bool,
+    ) -> bool {
+        let (x, y, w, h) = self.clamp_rect(bounds);
+        if w < 2 || h < 2 || poly.len() < 3 || offset.length() < 1.0 {
+            return false;
+        }
+        self.push_undo();
+        let mut patch = RgbaImage::new(w, h);
+        for py in 0..h {
+            for px in 0..w {
+                if point_in_polygon(
+                    ((x + px) as f32 + 0.5, (y + py) as f32 + 0.5),
+                    poly,
+                ) {
+                    patch.put_pixel(px, py, *self.base.get_pixel(x + px, y + py));
+                }
+            }
+        }
+        let fill = if autofill {
+            self.border_average(x, y, w, h)
+        } else {
+            image::Rgba([0, 0, 0, 0])
+        };
+        for py in y..y + h {
+            for px in x..x + w {
+                if point_in_polygon((px as f32 + 0.5, py as f32 + 0.5), poly) {
+                    self.base.put_pixel(px, py, fill);
+                }
+            }
+        }
+        let dx = (x as f32 + offset.x.round()) as i64;
+        let dy = (y as f32 + offset.y.round()) as i64;
+        image::imageops::overlay(&mut self.base, &patch, dx, dy);
+        self.dirty = true;
+        true
+    }
+
+    /// The pixels inside `poly` as an RGBA patch (transparent outside the
+    /// polygon), for copying a selection to the clipboard.
+    pub fn region_patch(&self, poly: &[(f32, f32)], bounds: Rect) -> Option<RgbaImage> {
+        let (x, y, w, h) = self.clamp_rect(bounds);
+        if w < 2 || h < 2 || poly.len() < 3 {
+            return None;
+        }
+        let mut out = RgbaImage::new(w, h);
+        let mut any = false;
+        for py in 0..h {
+            for px in 0..w {
+                if point_in_polygon(
+                    ((x + px) as f32 + 0.5, (y + py) as f32 + 0.5),
+                    poly,
+                ) {
+                    out.put_pixel(px, py, *self.base.get_pixel(x + px, y + py));
+                    any = true;
+                }
+            }
+        }
+        any.then_some(out)
+    }
+
     /// Mark the base image as changed (texture refresh + thumbnail update).
     pub fn touch(&mut self) {
         self.dirty = true;
@@ -794,6 +922,64 @@ mod tests {
             Pos2::new(34.0, 10.0)
         );
         assert_eq!(doc.selected, vec![2, 3]);
+    }
+
+    #[test]
+    fn clear_region_clears_only_inside_polygon() {
+        let mut img = RgbaImage::from_pixel(20, 20, image::Rgba([10, 20, 30, 255]));
+        let mut doc = Document::new(std::mem::take(&mut img));
+        // Square polygon covering the top-left 10x10 area.
+        let poly = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(10.0, 10.0));
+        assert!(doc.clear_region(&poly, bounds, false));
+        assert_eq!(doc.base.get_pixel(5, 5).0[3], 0); // inside -> transparent
+        assert_eq!(doc.base.get_pixel(15, 15).0[3], 255); // outside untouched
+    }
+
+    #[test]
+    fn clear_region_autofill_uses_surrounding_colour() {
+        let mut img = RgbaImage::from_pixel(20, 20, image::Rgba([200, 40, 40, 255]));
+        // A differently coloured 6x6 patch in the middle.
+        for y in 7..13 {
+            for x in 7..13 {
+                img.put_pixel(x, y, image::Rgba([0, 0, 255, 255]));
+            }
+        }
+        let mut doc = Document::new(img);
+        let poly = vec![(7.0, 7.0), (13.0, 7.0), (13.0, 13.0), (7.0, 13.0)];
+        let bounds = Rect::from_min_size(Pos2::new(7.0, 7.0), Vec2::new(6.0, 6.0));
+        assert!(doc.clear_region(&poly, bounds, true));
+        let px = doc.base.get_pixel(10, 10).0;
+        assert_eq!(&px[..3], &[200, 40, 40]); // filled with the border colour
+        assert_eq!(px[3], 255);
+    }
+
+    #[test]
+    fn move_region_masked_moves_pixels() {
+        let mut img = RgbaImage::from_pixel(20, 20, image::Rgba([0, 0, 0, 255]));
+        for y in 2..6 {
+            for x in 2..6 {
+                img.put_pixel(x, y, image::Rgba([255, 255, 0, 255]));
+            }
+        }
+        let mut doc = Document::new(img);
+        let poly = vec![(2.0, 2.0), (6.0, 2.0), (6.0, 6.0), (2.0, 6.0)];
+        let bounds = Rect::from_min_size(Pos2::new(2.0, 2.0), Vec2::new(4.0, 4.0));
+        assert!(doc.move_region_masked(&poly, bounds, Vec2::new(10.0, 10.0), false));
+        assert_eq!(doc.base.get_pixel(4, 4).0[3], 0); // source cleared (transparent)
+        assert_eq!(doc.base.get_pixel(14, 14).0, [255, 255, 0, 255]); // moved
+    }
+
+    #[test]
+    fn region_patch_returns_masked_pixels() {
+        let mut img = RgbaImage::from_pixel(20, 20, image::Rgba([9, 9, 9, 255]));
+        img.put_pixel(5, 5, image::Rgba([1, 2, 3, 255]));
+        let doc = Document::new(img);
+        let poly = vec![(4.0, 4.0), (7.0, 4.0), (7.0, 7.0), (4.0, 7.0)];
+        let bounds = Rect::from_min_size(Pos2::new(4.0, 4.0), Vec2::new(3.0, 3.0));
+        let patch = doc.region_patch(&poly, bounds).unwrap();
+        assert_eq!(patch.get_pixel(1, 1).0, [1, 2, 3, 255]); // inside keeps pixels
+        assert_eq!(patch.get_pixel(0, 0).0[3], 255);
     }
 
     #[test]
