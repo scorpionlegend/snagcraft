@@ -1,9 +1,9 @@
 ; SnagCraft — Inno Setup installer script
 ; Build (from repo root, after `cargo build --release`):
-;   ISCC.exe /DMyAppVersion=0.1.4 packaging\windows\snagcraft.iss
+;   ISCC.exe /DMyAppVersion=0.1.5 packaging\windows\snagcraft.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.4"
+  #define MyAppVersion "0.1.5"
 #endif
 
 [Setup]
