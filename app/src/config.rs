@@ -68,6 +68,10 @@ pub struct Config {
     /// Canvas background: "dark" (default), "light", or "checker".
     #[serde(default = "default_theme")]
     pub canvas_theme: String,
+    /// What to do when a screenshot from a system tool lands on the clipboard:
+    /// "ask" (show a prompt), "open" (always open it), or "ignore".
+    #[serde(default = "default_clip_screenshot_action")]
+    pub clip_screenshot_action: String,
 }
 
 fn default_theme_mode() -> String {
@@ -82,6 +86,10 @@ fn default_capture_hotkey() -> String {
     "ctrl+shift+c".into()
 }
 
+fn default_clip_screenshot_action() -> String {
+    "ask".into()
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -91,6 +99,7 @@ impl Default for Config {
             ai: AiConfig::default(),
             theme_mode: default_theme_mode(),
             canvas_theme: default_theme(),
+            clip_screenshot_action: default_clip_screenshot_action(),
         }
     }
 }
@@ -214,6 +223,13 @@ pub fn parse_hotkey(text: &str) -> Option<(bool, bool, bool, egui::Key)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_screenshot_action_defaults_to_ask() {
+        let config: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!(config.clip_screenshot_action, "ask");
+        assert_eq!(Config::default().clip_screenshot_action, "ask");
+    }
 
     #[test]
     fn parses_hotkeys() {

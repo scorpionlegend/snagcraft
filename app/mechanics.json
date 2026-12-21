@@ -50,6 +50,9 @@
     { "name": "ai providers", "group": "ai", "value": "ollama lmstudio llamacpp localai vllm openai anthropic gemini openrouter abacus custom", "source": "app/src/ai.rs" },
     { "name": "api key storage", "group": "ai", "value": "OS keychain via keyring crate, service snagcraft", "source": "app/src/app.rs" },
     { "name": "webcam background blur", "group": "capture", "value": false, "estimated": true },
-    { "name": "scrolling capture", "group": "capture", "value": true, "source": "app/src/capture.rs" }
+    { "name": "scrolling capture", "group": "capture", "value": true, "source": "app/src/capture.rs" },
+    { "name": "clipboard screenshot poll", "group": "capture", "value": 500, "unit": "ms", "source": "app/src/app.rs" },
+    { "name": "clipboard screenshot action", "group": "capture", "value": "ask | open | ignore (config.json)", "source": "app/src/config.rs" },
+    { "name": "clipboard screenshot min size", "group": "capture", "value": "8x8", "unit": "px", "source": "app/src/app.rs" }
   ]
 }

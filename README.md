@@ -40,6 +40,9 @@ grab its text with OCR, and send it anywhere — without accounts, subscriptions
   time-lapse** captures, and cursor include/hide/draw controls
 - **Printer capture**: install the virtual “SnagCraft” printer once, then print from *any*
   app and the document lands in the editor as a new page
+- **System screenshots**: screenshots copied by Snipping Tool, Snip & Sketch or the macOS
+  screenshot tool prompt to open in SnagCraft — with a “Remember my choice” checkbox,
+  just like Snagit’s “Open screenshots copied from system tools”
 
 ### Annotate like a pro
 - **Arrows, lines, shapes, callouts, stamps, spotlight, magnify lenses, numbered step

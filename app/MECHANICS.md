@@ -41,6 +41,13 @@ our own design choices, not values extracted from TechSmith's binary.
   frames are stitched by best vertical overlap. Enter finishes, Esc cancels.
 - **Interval capture**: grab the whole screen every N seconds as new pages.
 - **Window capture**: pick a window by title instead of dragging a region.
+- **System screenshots**: while SnagCraft runs it watches the clipboard (every
+  500 ms) for images copied by system tools (Snipping Tool, Snip & Sketch, the
+  macOS screenshot tool). A prompt offers to open them, with a
+  "Remember my choice" checkbox. The remembered choice lives in `config.json`
+  as `clip_screenshot_action` (`ask` / `open` / `ignore`) and in
+  Preferences → General. Images SnagCraft itself copied or that you pasted
+  never prompt, and images smaller than 8×8 px are ignored.
 
 ## Image editing
 - **Resize / rotate**: resample to exact W×H (annotations scale along),

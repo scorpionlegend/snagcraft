@@ -53,6 +53,10 @@ Runs on Windows, macOS and Linux.
   printer and the document opens here as a new page for annotation
 - Open images from disk, drag & drop, paste from clipboard, or pass a file path
   (PDFs open their first page too)
+- **System screenshots**: screenshots copied by system tools (Snipping Tool,
+  Snip & Sketch, macOS screenshot) prompt to open in SnagCraft, with a
+  "Remember my choice" checkbox (ask / always open / ignore; changeable in
+  Preferences → General) — like Snagit's "Open screenshots copied from system tools"
 
 ## Build & run
 

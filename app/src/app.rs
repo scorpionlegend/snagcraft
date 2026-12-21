@@ -407,6 +407,13 @@ pub struct SnagApp {
     show_about: bool,
     last_print_check: Option<Instant>,
     last_print_seen: Option<SystemTime>,
+    /// Clipboard screenshot watcher (Snipping Tool / Snip & Sketch / macOS screenshot).
+    clip_check: Option<Instant>,
+    clip_last: Option<u64>,
+    clip_queue: Vec<RgbaImage>,
+    clip_preview: Option<(u64, TextureHandle)>,
+    clip_remember: bool,
+    clip_action: String,
     confirm_close: Option<usize>,
     capture_delay: u32,
     capture_exact_w: u32,
@@ -558,6 +565,12 @@ impl SnagApp {
             show_about: false,
             last_print_check: None,
             last_print_seen: None,
+            clip_check: None,
+            clip_last: None,
+            clip_queue: Vec::new(),
+            clip_preview: None,
+            clip_remember: false,
+            clip_action: config.clip_screenshot_action.clone(),
             confirm_close: None,
             capture_delay: 0,
             capture_exact_w: 640,
@@ -637,6 +650,8 @@ impl SnagApp {
             #[cfg(target_os = "macos")]
             mac_menu: Some(crate::mac_menu::install()),
         };
+        // Baseline the clipboard so a screenshot copied before launch is not prompted.
+        app.clip_last = clipboard_image().map(|img| clip_hash(&img));
         if let Some(path) = screenshot {
             app.screenshot = Some(ScreenshotMode {
                 path,
@@ -1161,6 +1176,140 @@ impl SnagApp {
                 self.status = format!("A printed document could not be opened: {e}");
             }
         }
+    }
+
+    /// Watch the clipboard for screenshots copied by system tools
+    /// (Snipping Tool, Snip & Sketch, the macOS screenshot tool …).
+    fn clipboard_tick(&mut self, ctx: &egui::Context) {
+        if self.screenshot.is_some() || self.capture.is_some() || self.pending_capture.is_some() {
+            return;
+        }
+        if let Some(last) = self.clip_check {
+            let wait = Duration::from_millis(500).saturating_sub(last.elapsed());
+            if !wait.is_zero() {
+                ctx.request_repaint_after(wait);
+                return;
+            }
+        }
+        self.clip_check = Some(Instant::now());
+        ctx.request_repaint_after(Duration::from_millis(500));
+
+        let Some(img) = clipboard_image() else { return };
+        let hash = clip_hash(&img);
+        if self.clip_last == Some(hash) {
+            return;
+        }
+        self.clip_last = Some(hash);
+        if img.width() < 8 || img.height() < 8 {
+            return; // Tiny copies (icons, colours) are not screenshots.
+        }
+        match self.clip_action.as_str() {
+            "open" => {
+                self.bring_to_front(ctx);
+                self.open_clip_screenshot(img);
+            }
+            "ignore" => {}
+            _ => {
+                if self.clip_queue.is_empty() {
+                    self.bring_to_front(ctx);
+                }
+                self.clip_queue.push(img);
+                if self.clip_queue.len() > 8 {
+                    self.clip_queue.remove(0);
+                }
+            }
+        }
+    }
+
+    fn bring_to_front(&self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    fn open_clip_screenshot(&mut self, img: RgbaImage) {
+        let (w, h) = img.dimensions();
+        self.push_page(Document::new(img), format!("Screenshot {w}×{h}"));
+        self.status = format!("Opened the {w} × {h} px screenshot from the clipboard.");
+    }
+
+    /// The "Open screenshot in SnagCraft?" prompt with its remember checkbox.
+    fn clipboard_prompt(&mut self, ctx: &egui::Context) {
+        let Some((w, h)) = self.clip_queue.first().map(|img| img.dimensions()) else {
+            self.clip_preview = None;
+            return;
+        };
+        let hash = clip_hash(&self.clip_queue[0]);
+        if self.clip_preview.as_ref().map(|(h, _)| *h) != Some(hash) {
+            let small = {
+                let front = &self.clip_queue[0];
+                let scale = (420.0 / w as f32).min(260.0 / h as f32).min(1.0);
+                let tw = ((w as f32 * scale).round() as u32).max(1);
+                let th = ((h as f32 * scale).round() as u32).max(1);
+                if tw < w || th < h {
+                    image::imageops::thumbnail(front, tw, th)
+                } else {
+                    front.clone()
+                }
+            };
+            let tex = ctx.load_texture(
+                "clipboard-screenshot",
+                capture::color_image(&small),
+                TextureOptions::LINEAR,
+            );
+            self.clip_preview = Some((hash, tex));
+        }
+        let queued = self.clip_queue.len();
+        let mut choice = 0u8; // 0 = nothing, 1 = open, 2 = ignore
+        let mut window_open = true;
+        egui::Window::new("Open screenshot in SnagCraft?")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .open(&mut window_open)
+            .show(ctx, |ui| {
+                ui.label(format!("A screenshot ({w} × {h} px) is on the clipboard."));
+                if let Some((_, tex)) = &self.clip_preview {
+                    ui.image((tex.id(), tex.resolution_vec2()));
+                }
+                if queued > 1 {
+                    ui.label(
+                        RichText::new(format!("{} more waiting.", queued - 1))
+                            .size(12.0)
+                            .color(self.palette.subtle),
+                    );
+                }
+                ui.checkbox(&mut self.clip_remember, "Remember my choice");
+                ui.horizontal(|ui| {
+                    if ui.button("Open in SnagCraft").clicked() {
+                        choice = 1;
+                    }
+                    if ui.button("Ignore").clicked() {
+                        choice = 2;
+                    }
+                });
+            });
+        if choice == 0 && !window_open {
+            choice = 2; // closing the prompt ignores just this screenshot
+        }
+        if choice == 0 || self.clip_queue.is_empty() {
+            return;
+        }
+        let img = self.clip_queue.remove(0);
+        if choice == 1 {
+            self.open_clip_screenshot(img);
+        }
+        if self.clip_remember {
+            self.clip_action = if choice == 1 { "open".into() } else { "ignore".into() };
+            self.save_config();
+            let rest: Vec<RgbaImage> = self.clip_queue.drain(..).collect();
+            if self.clip_action == "open" {
+                for img in rest {
+                    self.open_clip_screenshot(img);
+                }
+            }
+            self.clip_remember = false;
+        }
+        self.clip_preview = None; // refreshed for the next queued image
     }
 
     fn open_image(&mut self) {
@@ -1889,6 +2038,7 @@ impl SnagApp {
         }
         let flat = self.doc.flatten();
         let (w, h) = flat.dimensions();
+        let hash = clip_hash(&flat);
         match arboard::Clipboard::new() {
             Ok(mut cb) => {
                 let data = arboard::ImageData {
@@ -1897,7 +2047,11 @@ impl SnagApp {
                     bytes: std::borrow::Cow::Owned(flat.into_raw()),
                 };
                 match cb.set_image(data) {
-                    Ok(_) => self.status = "Copied to clipboard.".into(),
+                    Ok(_) => {
+                        // Our own copy is not a "system screenshot" to prompt about.
+                        self.clip_last = Some(hash);
+                        self.status = "Copied to clipboard.".into();
+                    }
                     Err(e) => self.status = format!("Copy failed: {e}"),
                 }
             }
@@ -1911,6 +2065,10 @@ impl SnagApp {
                 if let Some(rgba) =
                     RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())
                 {
+                    // The pasted image is already handled; don't prompt for it too.
+                    let hash = clip_hash(&rgba);
+                    self.clip_last = Some(hash);
+                    self.clip_queue.retain(|q| clip_hash(q) != hash);
                     self.push_page(Document::new(rgba), "Pasted image");
                     self.status = format!("Pasted {} × {} px.", img.width, img.height);
                 }
@@ -2384,6 +2542,28 @@ impl SnagApp {
                     if theme_changed {
                         self.save_config();
                     }
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("System screenshots").strong().color(self.palette.text));
+                    ui.label(
+                        RichText::new(
+                            "When a screenshot from a system tool (Snipping Tool, Snip & Sketch, macOS screenshot) is copied to the clipboard:",
+                        )
+                        .size(12.0)
+                        .color(self.palette.subtle),
+                    );
+                    let mut clip_changed = false;
+                    clip_changed |= ui
+                        .radio_value(&mut self.clip_action, "ask".to_string(), "Ask me each time")
+                        .changed();
+                    clip_changed |= ui
+                        .radio_value(&mut self.clip_action, "open".to_string(), "Always open in SnagCraft")
+                        .changed();
+                    clip_changed |= ui
+                        .radio_value(&mut self.clip_action, "ignore".to_string(), "Ignore them")
+                        .changed();
+                    if clip_changed {
+                        self.save_config();
+                    }
                 }
 
                 if self.prefs_tab == 2 {
@@ -2604,6 +2784,7 @@ impl SnagApp {
                 .collect(),
             canvas_theme: self.canvas_theme.clone(),
             theme_mode: self.theme_mode.clone(),
+            clip_screenshot_action: self.clip_action.clone(),
             ai: crate::config::AiConfig {
                 provider: self.ai_provider.clone(),
                 model: self.ai_model.clone(),
@@ -3822,6 +4003,7 @@ impl SnagApp {
             return false;
         };
         let (w, h) = patch.dimensions();
+        let hash = clip_hash(&patch);
         match arboard::Clipboard::new() {
             Ok(mut cb) => {
                 let data = arboard::ImageData {
@@ -3831,6 +4013,8 @@ impl SnagApp {
                 };
                 match cb.set_image(data) {
                     Ok(_) => {
+                        // Our own copy is not a "system screenshot" to prompt about.
+                        self.clip_last = Some(hash);
                         self.status = "Selection copied to clipboard.".into();
                         true
                     }
@@ -5494,6 +5678,7 @@ impl eframe::App for SnagApp {
         self.recording_tick(&ctx);
         self.recorder_tick(&ctx);
         self.poll_printer(&ctx);
+        self.clipboard_tick(&ctx);
 
         let dropped: Option<PathBuf> = ctx.input(|i| {
             i.raw
@@ -5851,6 +6036,8 @@ impl eframe::App for SnagApp {
                     ui.label(RichText::new("Built from scratch with Rust + egui.").size(12.0).color(self.palette.subtle));
                 });
         }
+
+        self.clipboard_prompt(&ctx);
     }
 }
 
@@ -6530,6 +6717,23 @@ fn setup_theme(ctx: &egui::Context, mode: &str) -> ThemePalette {
         style.spacing.button_padding = Vec2::new(10.0, 5.0);
     });
     pal
+}
+
+/// Read an image from the clipboard, if there is one.
+fn clipboard_image() -> Option<RgbaImage> {
+    let mut cb = arboard::Clipboard::new().ok()?;
+    let img = cb.get_image().ok()?;
+    RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())
+}
+
+/// Stable fingerprint of a clipboard image (dimensions + pixels).
+fn clip_hash(img: &RgbaImage) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    img.width().hash(&mut hasher);
+    img.height().hash(&mut hasher);
+    img.as_raw().hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Load an image file, or render the first page when it is a PDF.
