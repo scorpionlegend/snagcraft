@@ -83,8 +83,13 @@ our own design choices, not values extracted from TechSmith's binary.
 - **Publish to GitHub**: via the `gh` CLI, uploads the PNG to
   `owner/repo` at `images/<title>-<ts>.png` and copies the raw URL as the
   share link. The repo slug lives in `src/github.rs` (`DEFAULT_REPO`).
-- **Updates**: About → "Check for updates" queries the GitHub Releases API
-  (via curl) and compares with the build version.
+- **Updates**: Preferences → Updates queries the GitHub Releases API (ureq),
+  compares with the build version, and when a newer release exists downloads
+  the matching standalone build for the OS (progress bar) into
+  `%LOCALAPPDATA%\SnagCraft\updates\`, replaces the running executable
+  (Windows renames the old one aside and cleans it on next start; Unix swaps
+  it with one atomic rename), and offers "Restart now". Read-only installs
+  (system packages, flatpak) report an error pointing at Releases.
 
 ## Optional local AI
 - **Captions**: `whisper-cli` if on PATH + a ggml model in

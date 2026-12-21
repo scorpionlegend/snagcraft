@@ -42,6 +42,9 @@ fn main() {
         }
     }
 
+    // Remove the executable left over from a previous Windows update.
+    github::clean_old_update();
+
     let shot_mode = screenshot.is_some();
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_inner_size([1360.0, 860.0])

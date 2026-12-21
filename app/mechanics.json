@@ -45,6 +45,7 @@
     { "name": "export formats", "group": "export", "value": "png jpg bmp webp gif tiff pdf snagx mp4(via ffmpeg)", "source": "app/src/app.rs" },
     { "name": "share link", "group": "share", "value": "localhost HTTP server, std only", "source": "app/src/share.rs" },
     { "name": "github publish", "group": "share", "value": "gh CLI contents API to owner/repo images/", "source": "app/src/github.rs" },
+    { "name": "updates", "group": "updates", "value": "self-install from the latest GitHub release: download OS binary, replace exe, restart button", "source": "app/src/github.rs" },
     { "name": "ai captions", "group": "ai", "value": "optional whisper-cli + ggml model, not bundled", "source": "app/src/ai.rs" },
     { "name": "ai chapters", "group": "ai", "value": "OCR titles, optional Ollama polish on localhost:11434", "source": "app/src/ai.rs" },
     { "name": "ai providers", "group": "ai", "value": "ollama lmstudio llamacpp localai vllm openai anthropic gemini openrouter abacus custom", "source": "app/src/ai.rs" },

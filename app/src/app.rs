@@ -366,6 +366,28 @@ impl Page {
     }
 }
 
+/// Progress of an update running on a worker thread.
+#[derive(Clone, Default)]
+struct UpdateJob {
+    phase: UpdatePhase,
+    version: String,
+    downloaded: u64,
+    total: u64,
+    error: String,
+    exe: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum UpdatePhase {
+    #[default]
+    Checking,
+    Downloading,
+    Installing,
+    Ready,
+    UpToDate,
+    Failed,
+}
+
 /// State for the GIF trim/combine dialog.
 struct GifTrim {
     frames: Vec<(RgbaImage, Duration)>,
@@ -483,6 +505,8 @@ pub struct SnagApp {
     show_settings: bool,
     prefs_tab: usize,
     update_status: String,
+    update_job: Option<std::sync::Arc<std::sync::Mutex<UpdateJob>>>,
+    update_ready_exe: Option<PathBuf>,
     ai_provider: String,
     ai_model: String,
     ai_endpoint: String,
@@ -623,6 +647,8 @@ impl SnagApp {
             show_settings: false,
             prefs_tab: 0,
             update_status: String::new(),
+            update_job: None,
+            update_ready_exe: None,
             ai_provider: config.ai.provider.clone(),
             ai_model: config.ai.model.clone(),
             ai_endpoint: config.ai.endpoint.clone(),
@@ -2481,6 +2507,9 @@ impl SnagApp {
         let ctx = ui.ctx().clone();
         let mut window_open = self.show_settings;
         let mut do_test = false;
+        let mut restart_now = false;
+        let has_unsaved_pages = (0..self.pages.len()).any(|i| self.page_has_unsaved(i));
+        let update_ready = self.update_ready_exe.is_some();
         let providers: [(&str, &str); 11] = [
             ("ollama", "Ollama (local)"),
             ("lmstudio", "LM Studio (local)"),
@@ -2569,19 +2598,51 @@ impl SnagApp {
                 if self.prefs_tab == 2 {
                     ui.label(RichText::new("Updates").strong().color(self.palette.text));
                     ui.label(format!("SnagCraft {}", env!("CARGO_PKG_VERSION")));
-                    if ui.button("Check for updates (GitHub)").clicked() {
-                        match crate::github::latest_release_tag(crate::github::DEFAULT_REPO) {
-                            Ok(tag) => {
-                                let dl = crate::github::latest_downloads(crate::github::DEFAULT_REPO)
-                                    .map(|n| format!(" ({n} downloads)"))
-                                    .unwrap_or_default();
-                                self.update_status = if crate::github::update_available(&tag) {
-                                    format!("Update available: {tag}{dl} — download it from GitHub Releases.")
-                                } else {
-                                    format!("You're up to date{}.", dl)
-                                };
+                    if ui
+                        .add_enabled(
+                            self.update_job.is_none(),
+                            egui::Button::new("Check for updates (GitHub)"),
+                        )
+                        .clicked()
+                    {
+                        self.start_update();
+                    }
+                    if let Some(job) = &self.update_job {
+                        let state = job.lock().map(|s| s.clone()).unwrap_or_default();
+                        match state.phase {
+                            UpdatePhase::Checking => {
+                                ui.label("Checking for updates…");
                             }
-                            Err(e) => self.update_status = format!("Update check failed: {e}"),
+                            UpdatePhase::Downloading => {
+                                ui.label(format!("Downloading SnagCraft {}…", state.version));
+                                let fraction = if state.total > 0 {
+                                    state.downloaded as f32 / state.total as f32
+                                } else {
+                                    0.0
+                                };
+                                ui.add(egui::ProgressBar::new(fraction).show_percentage());
+                            }
+                            UpdatePhase::Installing => {
+                                ui.label("Installing the update…");
+                            }
+                            _ => {}
+                        }
+                    }
+                    if update_ready {
+                        ui.label(
+                            RichText::new("Restart SnagCraft to use the new version.")
+                                .size(12.0)
+                                .color(self.palette.subtle),
+                        );
+                        if ui.button("Restart now").clicked() {
+                            restart_now = true;
+                        }
+                        if has_unsaved_pages {
+                            ui.label(
+                                RichText::new("Unsaved pages will be lost - save them first.")
+                                    .size(12.0)
+                                    .color(Color32::from_rgb(230, 160, 80)),
+                            );
                         }
                     }
                     if !self.update_status.is_empty() {
@@ -2745,6 +2806,64 @@ impl SnagApp {
         }
         if !window_open {
             self.show_settings = false;
+        }
+        if restart_now
+            && let Some(exe) = self.update_ready_exe.take()
+        {
+            match crate::github::restart(&exe) {
+                Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(e) => self.update_status = e,
+            }
+        }
+    }
+
+    /// Check GitHub for a newer release, download it and install it on a
+    /// worker thread; [`Self::update_tick`] shows the progress.
+    fn start_update(&mut self) {
+        if self.update_job.is_some() {
+            return;
+        }
+        self.update_status.clear();
+        self.update_ready_exe = None;
+        let job = std::sync::Arc::new(std::sync::Mutex::new(UpdateJob::default()));
+        self.update_job = Some(job.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = run_update(&job) {
+                if let Ok(mut state) = job.lock() {
+                    state.phase = UpdatePhase::Failed;
+                    state.error = e;
+                }
+            }
+        });
+    }
+
+    fn update_tick(&mut self, ctx: &egui::Context) {
+        let Some(job) = self.update_job.clone() else { return };
+        let state = match job.lock() {
+            Ok(state) => state.clone(),
+            Err(_) => {
+                self.update_status = "Update failed: the update state is unavailable.".into();
+                self.update_job = None;
+                return;
+            }
+        };
+        match state.phase {
+            UpdatePhase::Checking | UpdatePhase::Downloading | UpdatePhase::Installing => {
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+            UpdatePhase::Ready => {
+                self.update_status = format!("SnagCraft {} installed.", state.version);
+                self.update_ready_exe = state.exe;
+                self.update_job = None;
+            }
+            UpdatePhase::UpToDate => {
+                self.update_status = "You're up to date.".into();
+                self.update_job = None;
+            }
+            UpdatePhase::Failed => {
+                self.update_status = format!("Update failed: {}", state.error);
+                self.update_job = None;
+            }
         }
     }
 
@@ -5679,6 +5798,7 @@ impl eframe::App for SnagApp {
         self.recorder_tick(&ctx);
         self.poll_printer(&ctx);
         self.clipboard_tick(&ctx);
+        self.update_tick(&ctx);
 
         let dropped: Option<PathBuf> = ctx.input(|i| {
             i.raw
@@ -6717,6 +6837,57 @@ fn setup_theme(ctx: &egui::Context, mode: &str) -> ThemePalette {
         style.spacing.button_padding = Vec2::new(10.0, 5.0);
     });
     pal
+}
+
+/// Run one update operation (check, download, install) off the UI thread.
+fn run_update(job: &std::sync::Arc<std::sync::Mutex<UpdateJob>>) -> Result<(), String> {
+    let release = crate::github::latest_release(crate::github::DEFAULT_REPO)?;
+    if !crate::github::update_available(&release.tag) {
+        update_lock(job)?.phase = UpdatePhase::UpToDate;
+        return Ok(());
+    }
+    let version = release.tag.trim_start_matches('v').to_string();
+    let asset = crate::github::platform_binary_asset(&release)
+        .ok_or_else(|| format!("release {} has no SnagCraft build for this system", release.tag))?
+        .clone();
+    {
+        let mut state = update_lock(job)?;
+        state.phase = UpdatePhase::Downloading;
+        state.version = version.clone();
+        state.total = asset.size;
+    }
+    let dest = crate::config::config_dir()
+        .join("updates")
+        .join(format!(
+            "snagcraft-{version}-update{}",
+            std::env::consts::EXE_SUFFIX
+        ));
+    crate::github::download(&asset.url, &dest, |done, total| {
+        if let Ok(mut state) = job.lock() {
+            state.downloaded = done;
+            if total > 0 {
+                state.total = total;
+            }
+        }
+    })?;
+    update_lock(job)?.phase = UpdatePhase::Installing;
+    let exe = crate::github::install_update(&dest);
+    let _ = std::fs::remove_file(&dest);
+    let exe = exe?;
+    {
+        let mut state = update_lock(job)?;
+        state.phase = UpdatePhase::Ready;
+        state.exe = Some(exe);
+    }
+    Ok(())
+}
+
+/// Lock the shared update state, turning a poisoned lock into a message.
+fn update_lock(
+    job: &std::sync::Arc<std::sync::Mutex<UpdateJob>>,
+) -> Result<std::sync::MutexGuard<'_, UpdateJob>, String> {
+    job.lock()
+        .map_err(|_| "the update state is unavailable".to_string())
 }
 
 /// Read an image from the clipboard, if there is one.
