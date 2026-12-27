@@ -20,6 +20,8 @@ pub struct StyleConfig {
     pub width: f32,
     pub font_size: f32,
     #[serde(default)]
+    pub font_family: String,
+    #[serde(default)]
     pub fill: bool,
 }
 

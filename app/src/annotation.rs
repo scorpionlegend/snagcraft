@@ -43,6 +43,7 @@ pub enum Annotation {
         text: String,
         color: Color32,
         size: f32,
+        font_family: String,
     },
     Step {
         center: Pos2,
@@ -57,6 +58,7 @@ pub enum Annotation {
         color: Color32,
         font_size: f32,
         tail_to: Pos2,
+        font_family: String,
     },
     /// A big glyph badge (✓, !, ★, …) in a filled circle.
     Stamp {
@@ -105,6 +107,53 @@ fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     }
     let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
     p.distance(a + ab * t)
+}
+
+/// Font families offered in the UI.
+pub const FONT_FAMILIES: &[&str] = &[
+    "Default",
+    "Arial",
+    "Segoe UI",
+    "Calibri",
+    "Times New Roman",
+    "Georgia",
+    "Verdana",
+    "Tahoma",
+    "Trebuchet MS",
+    "Courier New",
+    "Consolas",
+    "Comic Sans MS",
+];
+
+/// Map a font family name to an egui FontId. Families are registered at startup
+/// when their font files are found; unknown names fall back to proportional.
+pub fn font_id_for(family: &str, size: f32) -> FontId {
+    let family = family.trim();
+    if family.is_empty() || family.eq_ignore_ascii_case("default") {
+        FontId::proportional(size)
+    } else if family.eq_ignore_ascii_case("monospace") {
+        FontId::monospace(size)
+    } else {
+        FontId::new(size, egui::FontFamily::Name(family.into()))
+    }
+}
+
+/// Candidate font file names for a family (used by flatten and font loading).
+pub fn font_file_candidates(family: &str) -> &'static [&'static str] {
+    match family.trim().to_ascii_lowercase().as_str() {
+        "arial" => &["arial.ttf", "Arial.ttf", "LiberationSans-Regular.ttf", "DejaVuSans.ttf"],
+        "segoe ui" => &["segoeui.ttf", "SegoeUI.ttf"],
+        "calibri" => &["calibri.ttf", "Calibri.ttf"],
+        "times new roman" => &["times.ttf", "Times New Roman.ttf", "LiberationSerif-Regular.ttf", "DejaVuSerif.ttf"],
+        "georgia" => &["georgia.ttf", "Georgia.ttf"],
+        "verdana" => &["verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"],
+        "tahoma" => &["tahoma.ttf", "Tahoma.ttf", "DejaVuSans.ttf"],
+        "trebuchet ms" => &["trebuc.ttf", "Trebuchet MS.ttf", "DejaVuSans.ttf"],
+        "courier new" => &["cour.ttf", "Courier New.ttf", "LiberationMono-Regular.ttf", "DejaVuSansMono.ttf"],
+        "consolas" => &["consola.ttf", "Consolas.ttf", "LiberationMono-Regular.ttf", "DejaVuSansMono.ttf"],
+        "comic sans ms" => &["comic.ttf", "Comic Sans MS.ttf", "DejaVuSans.ttf"],
+        _ => &[],
+    }
 }
 
 impl Annotation {
@@ -218,9 +267,10 @@ impl Annotation {
                 text,
                 color,
                 size,
+                font_family,
             } => {
                 let p = view.to_screen(*pos);
-                let font = FontId::proportional((size * s).max(4.0));
+                let font = font_id_for(font_family, (size * s).max(4.0));
                 let line_h = size * s * 1.25;
                 for (i, line) in text.lines().enumerate() {
                     painter.text(
@@ -255,6 +305,7 @@ impl Annotation {
                 color,
                 font_size,
                 tail_to,
+                font_family,
             } => {
                 let r = view.rect_to_screen(*rect);
                 let tip = view.to_screen(*tail_to);
@@ -263,7 +314,7 @@ impl Annotation {
                 let b = Pos2::new(r.center().x + r.width() * 0.18, r.max.y);
                 painter.add(Shape::convex_polygon(vec![a, b, tip], *color, Stroke::NONE));
                 painter.rect_filled(r, 6.0 * s, *color);
-                let font = FontId::proportional((font_size * s).max(4.0));
+                let font = font_id_for(font_family, (font_size * s).max(4.0));
                 let pad = 8.0 * s;
                 painter.with_clip_rect(r.shrink(pad / 2.0)).text(
                     r.min + Vec2::splat(pad),

@@ -81,14 +81,14 @@ pub fn annotation_to_json(a: &Annotation) -> Value {
             let pts: Vec<Value> = points.iter().map(|p| pos_json(*p)).collect();
             json!({"kind":"pen","points":pts,"color":color_json(*color),"width":width})
         }
-        Annotation::Text { pos, text, color, size } => {
-            json!({"kind":"text","pos":pos_json(*pos),"text":text,"color":color_json(*color),"size":size})
+        Annotation::Text { pos, text, color, size, font_family } => {
+            json!({"kind":"text","pos":pos_json(*pos),"text":text,"color":color_json(*color),"size":size,"font_family":font_family})
         }
         Annotation::Step { center, number, color, radius } => {
             json!({"kind":"step","center":pos_json(*center),"number":number,"color":color_json(*color),"radius":radius})
         }
-        Annotation::Callout { rect, text, color, font_size, tail_to } => {
-            json!({"kind":"callout","rect":rect_json(*rect),"text":text,"color":color_json(*color),"font_size":font_size,"tail_to":pos_json(*tail_to)})
+        Annotation::Callout { rect, text, color, font_size, tail_to, font_family } => {
+            json!({"kind":"callout","rect":rect_json(*rect),"text":text,"color":color_json(*color),"font_size":font_size,"tail_to":pos_json(*tail_to),"font_family":font_family})
         }
         Annotation::Stamp { center, glyph, color, size } => {
             json!({"kind":"stamp","center":pos_json(*center),"glyph":glyph,"color":color_json(*color),"size":size})
@@ -148,6 +148,7 @@ pub fn annotation_from_json(v: &Value) -> Option<Annotation> {
             text: v.get("text")?.as_str()?.to_string(),
             color,
             size: fnum(v, "size"),
+            font_family: v.get("font_family").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         },
         "step" => Annotation::Step {
             center: pos_from(v.get("center")?),
@@ -161,6 +162,7 @@ pub fn annotation_from_json(v: &Value) -> Option<Annotation> {
             color,
             font_size: fnum(v, "font_size"),
             tail_to: pos_from(v.get("tail_to")?),
+            font_family: v.get("font_family").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         },
         "stamp" => Annotation::Stamp {
             center: pos_from(v.get("center")?),

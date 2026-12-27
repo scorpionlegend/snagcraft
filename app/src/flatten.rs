@@ -12,11 +12,66 @@ use crate::annotation::Annotation;
 /// Burn every annotation into a copy of `base`, producing the final image.
 pub fn render(base: &RgbaImage, annotations: &[Annotation]) -> RgbaImage {
     let mut img = base.clone();
-    let font = load_font();
+    let default_font = load_font();
+    let mut font_cache: std::collections::HashMap<String, Option<FontArc>> = std::collections::HashMap::new();
     for a in annotations {
-        draw(&mut img, a, font.as_ref(), base);
+        let family = annotation_font_family(a);
+        let font = if family.is_empty() {
+            default_font.as_ref()
+        } else {
+            font_cache
+                .entry(family.to_string())
+                .or_insert_with(|| load_font_for_family(family).or_else(|| default_font.clone()))
+                .as_ref()
+        };
+        draw(&mut img, a, font, base);
     }
     img
+}
+
+fn annotation_font_family(a: &Annotation) -> &str {
+    match a {
+        Annotation::Text { font_family, .. } => font_family.as_str(),
+        Annotation::Callout { font_family, .. } => font_family.as_str(),
+        _ => "",
+    }
+}
+
+pub(crate) fn load_font_for_family(family: &str) -> Option<FontArc> {
+    let candidates = crate::annotation::font_file_candidates(family);
+    if candidates.is_empty() {
+        return None;
+    }
+    for dir in font_dirs() {
+        for name in candidates {
+            let path = dir.join(name);
+            if let Ok(bytes) = std::fs::read(&path) {
+                if let Ok(f) = FontArc::try_from_vec(bytes) {
+                    return Some(f);
+                }
+            }
+        }
+    }
+    // Fallback: scan for matching file names.
+    for dir in font_dirs() {
+        let mut found = Vec::new();
+        collect_fonts(&dir, 2, &mut found);
+        for path in found {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if candidates.iter().any(|c| name == c.to_ascii_lowercase()) {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    if let Ok(f) = FontArc::try_from_vec(bytes) {
+                        return Some(f);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn load_font() -> Option<FontArc> {
@@ -309,6 +364,7 @@ fn draw(img: &mut RgbaImage, a: &Annotation, font: Option<&FontArc>, src_base: &
             text,
             color,
             size,
+            ..
         } => {
             if let Some(font) = font {
                 draw_text_block(img, font, pos.x, pos.y, *size, *color, text);
@@ -347,6 +403,7 @@ fn draw(img: &mut RgbaImage, a: &Annotation, font: Option<&FontArc>, src_base: &
             color,
             font_size,
             tail_to,
+            ..
         } => {
             // Tail first, then the box on top.
             let a = egui::pos2(rect.center().x - rect.width() * 0.18, rect.max.y);

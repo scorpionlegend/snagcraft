@@ -176,7 +176,7 @@ impl Tool {
             Tool::Ellipse => "Drag to draw an ellipse.",
             Tool::Highlight => "Drag to highlight an area.",
             Tool::Pen => "Draw freehand with the mouse.",
-            Tool::Text => "Click where the text should go, then edit it on the right.",
+            Tool::Text => "Click where the text should go, then type in the edit window (or in Properties on the right).",
             Tool::Step => "Click to place the next numbered step marker.",
             Tool::Blur => "Drag over something private to blur or pixelate it.",
             Tool::MoveRegion => "Drag to select an area, then drag inside it to move that part of the image (smart-move lite). The gap is filled with the surrounding colour.",
@@ -194,6 +194,7 @@ struct Style {
     color: Color32,
     width: f32,
     font_size: f32,
+    font_family: String,
     fill: bool,
     highlight_alpha: u8,
     blur_strength: f32,
@@ -210,6 +211,7 @@ impl Default for Style {
             color: PALETTE[0],
             width: 5.0,
             font_size: 24.0,
+            font_family: String::new(),
             fill: false,
             highlight_alpha: 90,
             blur_strength: 12.0,
@@ -334,15 +336,16 @@ struct QuickStyle {
     color: Color32,
     width: f32,
     font_size: f32,
+    font_family: String,
     fill: bool,
 }
 
 fn default_quick_styles() -> Vec<QuickStyle> {
     vec![
-        QuickStyle { name: "Marker".into(), color: PALETTE[0], width: 5.0, font_size: 24.0, fill: false },
-        QuickStyle { name: "Callout blue".into(), color: PALETTE[4], width: 3.0, font_size: 20.0, fill: true },
-        QuickStyle { name: "Note".into(), color: PALETTE[2], width: 4.0, font_size: 18.0, fill: false },
-        QuickStyle { name: "Fine pen".into(), color: PALETTE[8], width: 2.0, font_size: 16.0, fill: false },
+        QuickStyle { name: "Marker".into(), color: PALETTE[0], width: 5.0, font_size: 24.0, font_family: String::new(), fill: false },
+        QuickStyle { name: "Callout blue".into(), color: PALETTE[4], width: 3.0, font_size: 20.0, font_family: String::new(), fill: true },
+        QuickStyle { name: "Note".into(), color: PALETTE[2], width: 4.0, font_size: 18.0, font_family: String::new(), fill: false },
+        QuickStyle { name: "Fine pen".into(), color: PALETTE[8], width: 2.0, font_size: 16.0, font_family: String::new(), fill: false },
     ]
 }
 
@@ -505,6 +508,7 @@ pub struct SnagApp {
     show_settings: bool,
     prefs_tab: usize,
     update_status: String,
+    text_edit_target: Option<usize>,
     update_job: Option<std::sync::Arc<std::sync::Mutex<UpdateJob>>>,
     update_ready_exe: Option<PathBuf>,
     ai_provider: String,
@@ -526,6 +530,7 @@ impl SnagApp {
     ) -> Self {
         let config = crate::config::load();
         let initial_palette = setup_theme(&cc.egui_ctx, &config.theme_mode);
+        register_text_fonts(&cc.egui_ctx);
         let loaded_presets: Vec<CapturePreset> = if config.presets.is_empty() {
             default_presets()
         } else {
@@ -552,6 +557,7 @@ impl SnagApp {
                     color: Color32::from_rgb(s.color[0], s.color[1], s.color[2]),
                     width: s.width,
                     font_size: s.font_size,
+                    font_family: s.font_family.clone(),
                     fill: s.fill,
                 })
                 .collect()
@@ -647,6 +653,7 @@ impl SnagApp {
             show_settings: false,
             prefs_tab: 0,
             update_status: String::new(),
+            text_edit_target: None,
             update_job: None,
             update_ready_exe: None,
             ai_provider: config.ai.provider.clone(),
@@ -884,6 +891,7 @@ impl SnagApp {
         self.draft = None;
         self.sel_region = None;
         self.poly_points.clear();
+        self.text_edit_target = None;
         self.resize_w = self.doc.base.width();
         self.resize_h = self.doc.base.height();
         self.magnify_cache = None;
@@ -903,6 +911,7 @@ impl SnagApp {
         self.draft = None;
         self.sel_region = None;
         self.poly_points.clear();
+        self.text_edit_target = None;
         self.move_area = None;
         self.move_from = None;
         self.move_to = None;
@@ -2898,6 +2907,7 @@ impl SnagApp {
                     color: [s.color.r(), s.color.g(), s.color.b()],
                     width: s.width,
                     font_size: s.font_size,
+                    font_family: s.font_family.clone(),
                     fill: s.fill,
                 })
                 .collect(),
@@ -3740,6 +3750,24 @@ impl SnagApp {
             Tool::Text => {
                 ui.label(RichText::new("Font size").size(12.0).color(self.palette.subtle));
                 ui.add(egui::Slider::new(&mut self.style.font_size, 8.0..=96.0));
+                ui.label(RichText::new("Font family").size(12.0).color(self.palette.subtle));
+                egui::ComboBox::from_id_salt("style_text_font")
+                    .selected_text(if self.style.font_family.is_empty() {
+                        "Default"
+                    } else {
+                        self.style.font_family.as_str()
+                    })
+                    .show_ui(ui, |ui| {
+                        for name in crate::annotation::FONT_FAMILIES {
+                            let val = if *name == "Default" { "" } else { *name };
+                            if ui
+                                .selectable_label(self.style.font_family.as_str() == val, *name)
+                                .clicked()
+                            {
+                                self.style.font_family = val.to_string();
+                            }
+                        }
+                    });
             }
             Tool::Highlight => {
                 ui.label(RichText::new("Highlight opacity").size(12.0).color(self.palette.subtle));
@@ -3757,6 +3785,24 @@ impl SnagApp {
             Tool::Callout => {
                 ui.label(RichText::new("Callout text size").size(12.0).color(self.palette.subtle));
                 ui.add(egui::Slider::new(&mut self.style.font_size, 10.0..=64.0));
+                ui.label(RichText::new("Font family").size(12.0).color(self.palette.subtle));
+                egui::ComboBox::from_id_salt("style_callout_font")
+                    .selected_text(if self.style.font_family.is_empty() {
+                        "Default"
+                    } else {
+                        self.style.font_family.as_str()
+                    })
+                    .show_ui(ui, |ui| {
+                        for name in crate::annotation::FONT_FAMILIES {
+                            let val = if *name == "Default" { "" } else { *name };
+                            if ui
+                                .selectable_label(self.style.font_family.as_str() == val, *name)
+                                .clicked()
+                            {
+                                self.style.font_family = val.to_string();
+                            }
+                        }
+                    });
             }
             Tool::Stamp => {
                 ui.label(RichText::new("Stamp mark").size(12.0).color(self.palette.subtle));
@@ -3806,6 +3852,7 @@ impl SnagApp {
             self.style.color = qs.color;
             self.style.width = qs.width;
             self.style.font_size = qs.font_size;
+            self.style.font_family = qs.font_family;
             self.style.fill = qs.fill;
             self.apply_color_to_selected(qs.color);
             self.apply_width_to_selected(qs.width);
@@ -3823,6 +3870,7 @@ impl SnagApp {
                 color: self.style.color,
                 width: self.style.width,
                 font_size: self.style.font_size,
+                font_family: self.style.font_family.clone(),
                 fill: self.style.fill,
             });
             self.save_config();
@@ -3931,20 +3979,43 @@ impl SnagApp {
         });
 
         let mut text_edited = false;
-        if let Annotation::Text { text, size, .. } = &mut self.doc.annotations[i] {
+        if let Annotation::Text {
+            text,
+            size,
+            font_family,
+            ..
+        } = &mut self.doc.annotations[i]
+        {
             ui.add_space(4.0);
+            ui.label(RichText::new("Text").size(12.0).color(self.palette.subtle));
             let typed = ui
                 .add(
                     egui::TextEdit::multiline(text)
                         .desired_rows(3)
                         .desired_width(ui.available_width())
-                        .hint_text("Text"),
+                        .hint_text("Type text here…"),
                 )
                 .changed();
             let resized = ui
                 .add(egui::Slider::new(size, 6.0..=120.0).text("Size"))
                 .changed();
-            text_edited = typed || resized;
+            let mut family_changed = false;
+            egui::ComboBox::from_label("Font")
+                .selected_text(if font_family.is_empty() {
+                    "Default"
+                } else {
+                    font_family.as_str()
+                })
+                .show_ui(ui, |ui| {
+                    for name in crate::annotation::FONT_FAMILIES {
+                        let val = if *name == "Default" { "" } else { *name };
+                        if ui.selectable_label(font_family.as_str() == val, *name).clicked() {
+                            *font_family = val.to_string();
+                            family_changed = true;
+                        }
+                    }
+                });
+            text_edited = typed || resized || family_changed;
         }
         if text_edited {
             self.doc.mark_edited();
@@ -3952,9 +4023,13 @@ impl SnagApp {
 
         match &mut self.doc.annotations[i] {
             Annotation::Callout {
-                text, font_size, ..
+                text,
+                font_size,
+                font_family,
+                ..
             } => {
                 ui.add_space(4.0);
+                ui.label(RichText::new("Callout text").size(12.0).color(self.palette.subtle));
                 let t = ui
                     .add(
                         egui::TextEdit::multiline(text)
@@ -3966,7 +4041,23 @@ impl SnagApp {
                 let s = ui
                     .add(egui::Slider::new(font_size, 8.0..=96.0).text("Size"))
                     .changed();
-                if t || s {
+                let mut family_changed = false;
+                egui::ComboBox::from_label("Font")
+                    .selected_text(if font_family.is_empty() {
+                        "Default"
+                    } else {
+                        font_family.as_str()
+                    })
+                    .show_ui(ui, |ui| {
+                        for name in crate::annotation::FONT_FAMILIES {
+                            let val = if *name == "Default" { "" } else { *name };
+                            if ui.selectable_label(font_family.as_str() == val, *name).clicked() {
+                                *font_family = val.to_string();
+                                family_changed = true;
+                            }
+                        }
+                    });
+                if t || s || family_changed {
                     self.doc.mark_edited();
                 }
             }
@@ -5213,6 +5304,7 @@ impl SnagApp {
                                     text: "Callout".into(),
                                     color: self.style.color,
                                     font_size: self.style.font_size,
+                                    font_family: self.style.font_family.clone(),
                                 });
                                 self.doc.selected = vec![self.doc.annotations.len() - 1];
                             }
@@ -5311,8 +5403,11 @@ impl SnagApp {
                         text: "Text".into(),
                         color: self.style.color,
                         size: self.style.font_size,
+                        font_family: self.style.font_family.clone(),
                     });
-                    self.doc.selected = vec![self.doc.annotations.len() - 1];
+                    let idx = self.doc.annotations.len() - 1;
+                    self.doc.selected = vec![idx];
+                    self.text_edit_target = Some(idx);
                 }
                 Tool::Step => {
                     self.doc.push_undo();
@@ -5373,6 +5468,16 @@ impl SnagApp {
         {
             let hit = self.doc.hit(p, view.len_to_image(6.0));
             self.doc.selected = hit.into_iter().collect();
+            if self.tool == Tool::Select {
+                if let Some(idx) = hit {
+                    if matches!(
+                        self.doc.annotations.get(idx),
+                        Some(Annotation::Text { .. }) | Some(Annotation::Callout { .. })
+                    ) {
+                        self.text_edit_target = Some(idx);
+                    }
+                }
+            }
         }
 
         if response.hovered() {
@@ -5942,6 +6047,64 @@ impl eframe::App for SnagApp {
             self.settings_window(ui);
         }
 
+        if let Some(idx) = self.text_edit_target {
+            let kind = match self.doc.annotations.get(idx) {
+                Some(Annotation::Text { .. }) => 1,
+                Some(Annotation::Callout { .. }) => 2,
+                _ => 0,
+            };
+            if kind == 0 {
+                self.text_edit_target = None;
+            } else {
+                let mut open = true;
+                let mut changed = false;
+                let mut close = false;
+                let title = if kind == 1 { "Edit text" } else { "Edit callout" };
+                egui::Window::new(title)
+                    .collapsible(false)
+                    .resizable(true)
+                    .default_width(340.0)
+                    .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                    .open(&mut open)
+                    .show(&ctx, |ui| {
+                        if kind == 1 {
+                            if let Some(Annotation::Text { text, size, font_family, .. }) = self.doc.annotations.get_mut(idx) {
+                                changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(5).desired_width(f32::INFINITY).hint_text("Type text here…")).changed();
+                                changed |= ui.add(egui::Slider::new(size, 6.0..=120.0).text("Size")).changed();
+                                egui::ComboBox::from_id_salt("popup_text_font")
+                                    .selected_text(if font_family.is_empty() { "Default" } else { font_family.as_str() })
+                                    .show_ui(ui, |ui| {
+                                        for name in crate::annotation::FONT_FAMILIES {
+                                            let val = if *name == "Default" { "" } else { *name };
+                                            if ui.selectable_label(font_family.as_str() == val, *name).clicked() {
+                                                *font_family = val.to_string();
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                            }
+                        } else if let Some(Annotation::Callout { text, font_size, font_family, .. }) = self.doc.annotations.get_mut(idx) {
+                            changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(4).desired_width(f32::INFINITY).hint_text("Callout text…")).changed();
+                            changed |= ui.add(egui::Slider::new(font_size, 8.0..=96.0).text("Size")).changed();
+                            egui::ComboBox::from_id_salt("popup_callout_font")
+                                .selected_text(if font_family.is_empty() { "Default" } else { font_family.as_str() })
+                                .show_ui(ui, |ui| {
+                                    for name in crate::annotation::FONT_FAMILIES {
+                                        let val = if *name == "Default" { "" } else { *name };
+                                        if ui.selectable_label(font_family.as_str() == val, *name).clicked() {
+                                            *font_family = val.to_string();
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                        }
+                        if ui.button("Done").clicked() { close = true; }
+                    });
+                if changed { self.doc.mark_edited(); }
+                if !open || close { self.text_edit_target = None; }
+            }
+        }
+
         if self.show_publish {
             let mut close_publish = false;
             let mut do_publish = false;
@@ -6069,6 +6232,7 @@ impl eframe::App for SnagApp {
                     text,
                     color: self.style.color,
                     size: self.style.font_size,
+                    font_family: self.style.font_family.clone(),
                 });
                 self.doc.selected = vec![self.doc.annotations.len() - 1];
                 self.status = "Recognized text inserted.".into();
@@ -6796,6 +6960,69 @@ fn dim_outside(painter: &egui::Painter, outer: Rect, inner: Rect) {
 
 // ---------------------------------------------------------------- misc
 
+fn register_text_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    // Keep a default sans fallback we can reference.
+    for family in crate::annotation::FONT_FAMILIES {
+        if *family == "Default" {
+            continue;
+        }
+        let Some(bytes) = load_font_bytes_for_family(family) else {
+            continue;
+        };
+        let key = format!("snag_{}", family.to_ascii_lowercase().replace(' ', "_"));
+        fonts
+            .font_data
+            .insert(key.clone(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        fonts
+            .families
+            .insert(egui::FontFamily::Name(family.to_string().into()), vec![key]);
+    }
+    ctx.set_fonts(fonts);
+}
+
+fn load_font_bytes_for_family(family: &str) -> Option<Vec<u8>> {
+    let candidates = crate::annotation::font_file_candidates(family);
+    if candidates.is_empty() {
+        return None;
+    }
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        dirs.push(std::path::PathBuf::from("C:\\Windows\\Fonts"));
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            dirs.push(std::path::Path::new(&local).join("Microsoft\\Windows\\Fonts"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        dirs.push("/System/Library/Fonts".into());
+        dirs.push("/System/Library/Fonts/Supplemental".into());
+        dirs.push("/Library/Fonts".into());
+        if let Ok(home) = std::env::var("HOME") {
+            dirs.push(std::path::Path::new(&home).join("Library/Fonts"));
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        dirs.push("/usr/share/fonts".into());
+        dirs.push("/usr/local/share/fonts".into());
+        if let Ok(home) = std::env::var("HOME") {
+            dirs.push(std::path::Path::new(&home).join(".local/share/fonts"));
+            dirs.push(std::path::Path::new(&home).join(".fonts"));
+        }
+    }
+    for dir in &dirs {
+        for name in candidates {
+            let path = dir.join(name);
+            if let Ok(bytes) = std::fs::read(&path) {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
 fn setup_theme(ctx: &egui::Context, mode: &str) -> ThemePalette {
     let preference = match mode {
         "light" => egui::ThemePreference::Light,
@@ -7103,6 +7330,7 @@ fn demo_document() -> Document {
         text: "Click the button to finish setup".into(),
         color: Color32::from_rgb(40, 44, 52),
         size: 26.0,
+        font_family: "Default".into(),
     });
     doc.annotations.push(Annotation::Arrow {
         start: egui::pos2(520.0, 330.0),
